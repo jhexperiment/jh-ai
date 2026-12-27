@@ -1,0 +1,22 @@
+services:
+  hermes:
+    image: nousresearch/hermes-agent:latest
+    container_name: hermes
+    restart: unless-stopped
+    shm_size: 1g
+    command: ["gateway", "run"]
+    ports:
+      - "8642:8642"
+    volumes:
+      - ${HOME}/Projects/AI/.hermes:/opt/data
+    environment:
+      - HERMES_UID=${HERMES_UID:-10000}
+      - HERMES_GID=${HERMES_GID:-10000}
+      # Uncomment to forward keys from the host environment instead of ~/Projects/AI/.hermes/.env:
+      # - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      # - OPENAI_API_KEY=${OPENAI_API_KEY}
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: "2.0"

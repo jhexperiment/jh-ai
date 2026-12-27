@@ -1,0 +1,3 @@
+# Hermes data lives in ~/Projects/AI/.hermes, outside this repo.
+.hermes/*
+!.hermes/.gitkeep

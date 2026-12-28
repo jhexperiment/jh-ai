@@ -177,6 +177,14 @@ case "$cmd" in
     run_hermes_nontty mcp test fetch
     run_hermes_nontty mcp test playwright
     ;;
+  web-extract-firecrawl)
+    run_hermes_nontty config set web.extract_backend firecrawl
+    echo "web.extract_backend=$(run_hermes_nontty config get web.extract_backend)"
+    echo "Firecrawl is the extract backend. Search can stay on DuckDuckGo."
+    if container_running; then
+      echo "Restart the gateway so a running session picks this up: pnpm hermes:restart"
+    fi
+    ;;
   slack-manifest)
     run_hermes_nontty slack manifest --agent-view --write
     ;;

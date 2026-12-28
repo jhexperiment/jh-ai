@@ -26,6 +26,7 @@
     "hermes:mcp:add": "sh scripts/hermes.sh mcp-add",
     "hermes:mcp:list": "sh scripts/hermes.sh mcp-list",
     "hermes:mcp:test": "sh scripts/hermes.sh mcp-test",
+    "hermes:web:extract:firecrawl": "sh scripts/hermes.sh web-extract-firecrawl",
     "hermes:slack:manifest": "sh scripts/hermes.sh slack-manifest",
     "hermes:logs:file": "sh scripts/hermes.sh logs-file",
     "hermes:compose:up": "sh scripts/hermes.sh compose-up",

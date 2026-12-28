@@ -176,6 +176,8 @@ docker exec -it hermes hermes model
 
 `pnpm hermes:cursor:auth` stores the key as `CURSOR_API_KEY`. Then pick provider `cursor` in the model wizard.
 
+Cursor models such as `composer-2.5` and `auto` call tools through Cursor's native channel. Leave the Cursor plugin's native-tools switch on for this install by using a model name like `composer-2.5@native_tools=on`. Without that suffix, Composer often writes Cursor tool names such as `grep` into Slack instead of calling Hermes tools.
+
 ## Optional: local fetch and scrape MCPs
 
 Hermes already has `web_search`, `web_extract`, and browser tools. Add the free local MCP servers when you want a dedicated fetcher and scraper that run inside the container:
@@ -203,6 +205,31 @@ docker exec hermes hermes mcp test playwright
 ```
 
 The first run downloads the Fetch and Playwright packages. Start a new Hermes session afterward, or run `/reload mcp` in an open session.
+
+## Optional: Firecrawl extract backend
+
+`web_search` can use DuckDuckGo with no API key. `web_extract` cannot. If no extract backend is set, Hermes may auto-detect DuckDuckGo and `web_extract` fails with a search-only backend error.
+
+Set Firecrawl as the extract backend. Firecrawl can run keyless when it is selected explicitly:
+
+```sh
+pnpm hermes:web:extract:firecrawl
+```
+
+When the gateway is already running, this executes:
+
+```sh
+docker exec hermes hermes config set web.extract_backend firecrawl
+docker exec hermes hermes config get web.extract_backend
+```
+
+Then restart the gateway:
+
+```sh
+pnpm hermes:restart
+```
+
+`web_search` stays on its current backend. Add `FIRECRAWL_API_KEY` to `~/Projects/AI/.hermes/.env` only if you want Firecrawl's keyed quota.
 
 ## 5. Verify the install
 
@@ -739,6 +766,8 @@ mkdir -p ~/Projects/AI/.hermes
 | Slack works in DMs but not in channels | Subscribe to `message.channels` and `message.groups`, add `channels:history` and `groups:history`, reinstall the app, then `/invite` the bot and `@mention` it. |
 | Slack DM says messaging is turned off | Enable the Messages Tab in the Slack app's **App Home** settings, then reinstall if Slack asks. |
 | Slack ignores your messages | Set `SLACK_ALLOWED_USERS` to your Member ID (`U…`), not your display name, then restart the gateway. |
+| Slack shows raw `grep`, `<tool_call>`, or `Tool not found` text | Cursor models need Hermes tools on the native channel. Set the model to `composer-2.5@native_tools=on` (or `auto@native_tools=on`), restart the gateway, then start a new Slack thread with `!new`. |
+| `web_extract` fails with a DuckDuckGo search-only error | Run `pnpm hermes:web:extract:firecrawl`, then `pnpm hermes:restart`. |
 
 Useful checks:
 
@@ -796,6 +825,7 @@ docker restart hermes
 | `pnpm hermes:mcp:add` | Add the local `fetch` and `playwright` MCP servers |
 | `pnpm hermes:mcp:list` | `docker exec hermes hermes mcp list` |
 | `pnpm hermes:mcp:test` | Probe the `fetch` and `playwright` MCP servers |
+| `pnpm hermes:web:extract:firecrawl` | Set `web.extract_backend` to `firecrawl` |
 | `pnpm hermes:slack:manifest` | `docker exec hermes hermes slack manifest --agent-view --write` |
 | `pnpm hermes:compose:up` | `docker compose up -d` |
 | `pnpm hermes:compose:logs` | `docker compose logs -f` |

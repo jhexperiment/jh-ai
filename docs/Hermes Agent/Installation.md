@@ -411,9 +411,11 @@ Required bot events: `app_mention`, `message.channels`, `message.groups`, `messa
 
 ## Docker Compose
 
-`docker-compose.yml` at the repository root uses the published image, keeps the default entrypoint, and maps `~/Projects/AI/.hermes` to `/opt/data`.
+`docker/hermes/docker-compose.yml` uses the published image, keeps the default entrypoint, and maps `~/Projects/AI/.hermes` to `/opt/data`.
 
 ```yaml
+name: hermes
+
 services:
   hermes:
     image: nousresearch/hermes-agent:latest
@@ -450,8 +452,8 @@ These run:
 ```sh
 export HERMES_UID="$(id -u)"
 export HERMES_GID="$(id -g)"
-docker compose up -d
-docker compose logs -f
+docker compose -f docker/hermes/docker-compose.yml up -d
+docker compose -f docker/hermes/docker-compose.yml logs -f
 ```
 
 Keep the image entrypoint. Overriding `entrypoint:` skips s6-overlay, which owns volume setup, privilege drop, and zombie reaping.
@@ -693,8 +695,8 @@ pnpm hermes:compose:upgrade
 This runs:
 
 ```sh
-docker compose pull
-docker compose up -d
+docker compose -f docker/hermes/docker-compose.yml pull
+docker compose -f docker/hermes/docker-compose.yml up -d
 ```
 
 Set `HERMES_SKIP_CONFIG_MIGRATION=1` only if you need to inspect config before the new image rewrites it.
@@ -827,9 +829,9 @@ docker restart hermes
 | `pnpm hermes:mcp:test` | Probe the `fetch` and `playwright` MCP servers |
 | `pnpm hermes:web:extract:firecrawl` | Set `web.extract_backend` to `firecrawl` |
 | `pnpm hermes:slack:manifest` | `docker exec hermes hermes slack manifest --agent-view --write` |
-| `pnpm hermes:compose:up` | `docker compose up -d` |
-| `pnpm hermes:compose:logs` | `docker compose logs -f` |
-| `pnpm hermes:compose:pull` | `docker compose pull` |
+| `pnpm hermes:compose:up` | `docker compose -f docker/hermes/docker-compose.yml up -d` |
+| `pnpm hermes:compose:logs` | `docker compose -f docker/hermes/docker-compose.yml logs -f` |
+| `pnpm hermes:compose:pull` | `docker compose -f docker/hermes/docker-compose.yml pull` |
 | `pnpm hermes:compose:upgrade` | Pull and recreate the Compose service |
 | `pnpm hermes:webapp:enable` | Enable the Webapp in config and recreate the container with port `9120` |
 | `pnpm hermes:webapp:start` | Recreate the container with port `9120` |

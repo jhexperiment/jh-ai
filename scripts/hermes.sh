@@ -8,6 +8,7 @@ IMAGE="${HERMES_IMAGE:-nousresearch/hermes-agent:latest}"
 NAME="${HERMES_CONTAINER:-hermes}"
 DATA="${HERMES_DATA_DIR:-$HOME/Projects/AI/.hermes}"
 VOLUME_NAME="${HERMES_VOLUME:-hermes-data}"
+COMPOSE_FILE="$ROOT/docker/hermes/docker-compose.yml"
 
 ensure_data_dir() {
   mkdir -p "$DATA"
@@ -193,17 +194,17 @@ case "$cmd" in
     ;;
   compose-up)
     ensure_data_dir
-    HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose up -d
+    HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f "$COMPOSE_FILE" up -d
     ;;
   compose-logs)
-    docker compose logs -f
+    docker compose -f "$COMPOSE_FILE" logs -f
     ;;
   compose-pull)
-    docker compose pull
+    docker compose -f "$COMPOSE_FILE" pull
     ;;
   compose-upgrade)
-    docker compose pull
-    HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose up -d
+    docker compose -f "$COMPOSE_FILE" pull
+    HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f "$COMPOSE_FILE" up -d
     ;;
   webapp-enable)
     ensure_data_dir

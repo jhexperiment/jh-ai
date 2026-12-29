@@ -245,7 +245,7 @@ Debian, Fedora, RHEL, Alpine, WinGet, and npm installs are covered in [Advanced 
 
 A Docker container keeps Claude Code, its shell commands, and its tools inside one isolated environment. This repository mounts itself at `/workspace`, so edits Claude makes in the container show up in the local checkout.
 
-Anthropic documents two Docker paths: a [dev container](https://code.claude.com/docs/en/devcontainer) for VS Code, Cursor, Codespaces, and other Dev Containers editors, and a [custom container](https://code.claude.com/docs/en/sandbox-environments) you build and run yourself. There is no maintained Anthropic CLI image to `docker pull`. This repo builds its own image from `docker/claude-code/Dockerfile` and starts it with `docker/claude-code/docker-compose.yml`. Hermes keeps using `docker-compose.yml`.
+Anthropic documents two Docker paths: a [dev container](https://code.claude.com/docs/en/devcontainer) for VS Code, Cursor, Codespaces, and other Dev Containers editors, and a [custom container](https://code.claude.com/docs/en/sandbox-environments) you build and run yourself. There is no maintained Anthropic CLI image to `docker pull`. This repo builds its own image from `docker/claude-code/Dockerfile` and starts it with `docker/claude-code/docker-compose.yml`. Hermes uses `docker/hermes/docker-compose.yml`.
 
 Run these commands from the repository root. Each Docker step has a matching `pnpm` script.
 

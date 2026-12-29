@@ -1,3 +1,5 @@
+name: hermes
+
 services:
   hermes:
     image: nousresearch/hermes-agent:latest

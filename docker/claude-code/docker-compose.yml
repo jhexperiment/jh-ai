@@ -1,0 +1,22 @@
+name: claude-code
+
+services:
+  claude-code:
+    build:
+      context: .
+    image: jh-ai-claude-code:latest
+    stdin_open: true
+    tty: true
+    working_dir: /workspace
+    volumes:
+      - ../..:/workspace
+      - claude-code-config:/home/node/.claude
+    environment:
+      - CLAUDE_CONFIG_DIR=/home/node/.claude
+      - ANTHROPIC_API_KEY
+      - CLAUDE_CODE_OAUTH_TOKEN
+    command: ["claude"]
+
+volumes:
+  claude-code-config:
+    name: claude-code-config

@@ -454,8 +454,16 @@ services:
     ports:
       - "127.0.0.1:8644:8642"
       - "127.0.0.1:9122:9120"
+    environment:
+      <<: *hermes-env
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-tidy-little-nest
     volumes:
       - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-tidy-little-nest:/opt/data
+      - type: bind
+        source: ${HOME}/Projects/AI-tidy-little-nest
+        target: /workspace/AI-tidy-little-nest
+        bind:
+          create_host_path: false
     networks: [tidy-little-nest]
 
 networks:

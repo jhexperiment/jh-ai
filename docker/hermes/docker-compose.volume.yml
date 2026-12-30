@@ -1,0 +1,10 @@
+# Override that stores the main Hermes data on a named Docker volume.
+services:
+  hermes:
+    volumes:
+      - hermes-data:/opt/data
+
+volumes:
+  hermes-data:
+    external: true
+    name: ${HERMES_VOLUME:-hermes-data}

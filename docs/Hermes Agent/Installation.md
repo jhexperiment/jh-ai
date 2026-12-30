@@ -2,7 +2,7 @@
 
 This guide installs [Hermes Agent](https://hermesagent.com/) from the official image `nousresearch/hermes-agent`. The container is stateless. All configuration, API keys, sessions, skills, and memories live in `~/Projects/AI/.hermes` and are mounted at `/opt/data` inside the container.
 
-Run the commands below from the repository root. Each Docker step has a matching `pnpm` script.
+Run the commands below from the repository root. Each Docker step has a matching `pnpm` script. The scripts manage the container through `docker/hermes/docker-compose.yml`.
 
 Official references:
 
@@ -61,7 +61,7 @@ pnpm hermes:pull
 This runs:
 
 ```sh
-docker pull nousresearch/hermes-agent:latest
+docker compose -f docker/hermes/docker-compose.yml pull hermes
 ```
 
 The image is published for `amd64` and `arm64`.
@@ -77,9 +77,8 @@ pnpm hermes:setup
 This runs:
 
 ```sh
-docker run -it --rm \
-  -v "$HOME/Projects/AI/.hermes:/opt/data" \
-  nousresearch/hermes-agent:latest setup
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml \
+  run --rm hermes setup
 ```
 
 The wizard prompts for provider keys and writes them to `~/Projects/AI/.hermes/.env`. If you use Nous Portal, run this once after setup:
@@ -91,9 +90,8 @@ pnpm hermes:setup:portal
 This runs:
 
 ```sh
-docker run -it --rm \
-  -v "$HOME/Projects/AI/.hermes:/opt/data" \
-  nousresearch/hermes-agent:latest setup --portal
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml \
+  run --rm hermes setup --portal
 ```
 
 To configure a messaging platform (Telegram, Discord, Slack, WhatsApp, and so on) before starting the gateway:
@@ -105,9 +103,8 @@ pnpm hermes:gateway:setup
 This runs:
 
 ```sh
-docker run -it --rm \
-  -v "$HOME/Projects/AI/.hermes:/opt/data" \
-  nousresearch/hermes-agent:latest gateway setup
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml \
+  run --rm hermes gateway setup
 ```
 
 Slack needs a Slack app, a bot token, and an app-level token before the gateway can chat. Follow [Optional: Slack](#optional-slack) after the gateway is running, or generate the Slack app first and paste the tokens during `pnpm hermes:gateway:setup`.
@@ -115,11 +112,11 @@ Slack needs a Slack app, a bot token, and an app-level token before the gateway 
 You can also pass keys as environment variables instead of writing them to `.env`. Direct `-e` values override `.env`:
 
 ```sh
-docker run -it --rm \
-  -v "$HOME/Projects/AI/.hermes:/opt/data" \
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml \
+  run --rm \
   -e ANTHROPIC_API_KEY="sk-ant-..." \
   -e OPENAI_API_KEY="sk-..." \
-  nousresearch/hermes-agent:latest
+  hermes chat
 ```
 
 A Cursor / Grok Build API key starts with `grok_` (legacy keys start with `crsr_`). That key is for Cursor agents and the SDK. Do not paste it into the xAI provider prompt. Finish this wizard with another provider, then start the gateway and install the Cursor provider as described after step 4.
@@ -132,27 +129,15 @@ Run the container in the background as a persistent gateway. Port `8642` exposes
 pnpm hermes:start
 ```
 
-If a container named `hermes` already exists, this starts that container. Otherwise it creates a new one:
+This runs:
 
 ```sh
-docker start hermes
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml up -d hermes
 ```
 
-A new container is created with:
+Compose creates the `hermes` container, or starts and updates it if it already exists. If a `hermes` container from the old `docker run` setup is present, the script stops and removes it first. Your data in `~/Projects/AI/.hermes` is kept.
 
-```sh
-docker run -d \
-  --name hermes \
-  --restart unless-stopped \
-  --shm-size=1g \
-  -e HERMES_UID="$(id -u)" \
-  -e HERMES_GID="$(id -g)" \
-  -v "$HOME/Projects/AI/.hermes:/opt/data" \
-  -p 8642:8642 \
-  nousresearch/hermes-agent:latest gateway run
-```
-
-`--shm-size=1g` keeps Chromium working for browser tools. Inside the official image, `gateway run` is supervised: a crashed gateway is restarted without taking down the container.
+`shm_size: 1g` keeps Chromium working for browser tools. Inside the official image, `gateway run` is supervised: a crashed gateway is restarted without taking down the container.
 
 `HERMES_UID` and `HERMES_GID` match the container user to the host owner of `~/Projects/AI/.hermes` so files stay readable on the host. `PUID` and `PGID` are aliases for those values. Use them on a NAS when the data path is a bind mount the container cannot `chown`.
 
@@ -258,9 +243,8 @@ pnpm hermes:chat
 This runs:
 
 ```sh
-docker run -it --rm \
-  -v "$HOME/Projects/AI/.hermes:/opt/data" \
-  nousresearch/hermes-agent:latest
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml \
+  run --rm hermes chat
 ```
 
 Or attach to the already running container:
@@ -411,56 +395,83 @@ Required bot events: `app_mention`, `message.channels`, `message.groups`, `messa
 
 ## Docker Compose
 
-`docker/hermes/docker-compose.yml` uses the published image, keeps the default entrypoint, and maps `~/Projects/AI/.hermes` to `/opt/data`.
+`docker/hermes/docker-compose.yml` defines one service per Hermes agent. Each service uses the published image, keeps the default entrypoint, and mounts its own data directory at `/opt/data`. The `pnpm hermes:*` scripts act only on the `hermes` service. See [Agents](Agents.md) for additional isolated agents.
 
 ```yaml
 name: hermes
 
+# Shared settings for every Hermes service. Each service below is one
+# isolated agent with its own container, data directory, ports, and network.
+x-hermes: &hermes
+  image: ${HERMES_IMAGE:-nousresearch/hermes-agent:latest}
+  restart: unless-stopped
+  shm_size: 1g
+  command: ["gateway", "run"]
+  environment: &hermes-env
+    HERMES_UID: ${HERMES_UID:-10000}
+    HERMES_GID: ${HERMES_GID:-10000}
+    # Uncomment to forward keys from the host environment to every service:
+    # ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+    # OPENAI_API_KEY: ${OPENAI_API_KEY}
+  deploy:
+    resources:
+      limits:
+        memory: 4G
+        cpus: "2.0"
+
 services:
   hermes:
-    image: nousresearch/hermes-agent:latest
-    container_name: hermes
-    restart: unless-stopped
-    shm_size: 1g
-    command: ["gateway", "run"]
+    <<: *hermes
+    container_name: ${HERMES_CONTAINER:-hermes}
     ports:
-      - "8642:8642"
+      - "127.0.0.1:8642:8642"
+      - "127.0.0.1:9120:9120"
     volumes:
-      - ${HOME}/Projects/AI/.hermes:/opt/data
+      - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}:/opt/data
+    networks: [hermes]
+
+  modulo:
+    <<: *hermes
+    container_name: ${HERMES_CONTAINER:-hermes}-modulo
+    ports:
+      - "127.0.0.1:8643:8642"
+      - "127.0.0.1:9121:9120"
     environment:
-      - HERMES_UID=${HERMES_UID:-10000}
-      - HERMES_GID=${HERMES_GID:-10000}
-      # Uncomment to forward keys from the host environment instead of ~/Projects/AI/.hermes/.env:
-      # - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      # - OPENAI_API_KEY=${OPENAI_API_KEY}
-    deploy:
-      resources:
-        limits:
-          memory: 4G
-          cpus: "2.0"
+      <<: *hermes-env
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/modulo-canton-app-hermes
+    volumes:
+      - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-modulo:/opt/data
+      - type: bind
+        source: ${HOME}/Projects/modulo-canton-app-hermes
+        target: /workspace/modulo-canton-app-hermes
+        bind:
+          create_host_path: false
+    networks: [modulo]
+
+networks:
+  hermes:
+  modulo:
 ```
 
-Start and follow logs:
+`pnpm hermes:compose:up` is an alias for `pnpm hermes:start`. Follow the Compose logs with:
 
 ```sh
-pnpm hermes:compose:up
 pnpm hermes:compose:logs
 ```
 
-These run:
+This runs:
 
 ```sh
-export HERMES_UID="$(id -u)"
-export HERMES_GID="$(id -g)"
-docker compose -f docker/hermes/docker-compose.yml up -d
-docker compose -f docker/hermes/docker-compose.yml logs -f
+docker compose -f docker/hermes/docker-compose.yml logs -f hermes
 ```
+
+If you run `docker compose` directly, export `HERMES_UID="$(id -u)"` and `HERMES_GID="$(id -g)"` first. Otherwise the file falls back to `10000`.
 
 Keep the image entrypoint. Overriding `entrypoint:` skips s6-overlay, which owns volume setup, privilege drop, and zombie reaping.
 
 ## Optional: Web UI
 
-The image ships the Webapp (Hermes Desktop in a browser) on port `9120`. Enable it and publish the port on loopback:
+The image ships the Webapp (Hermes Desktop in a browser) on port `9120`, which the Compose file publishes on loopback. Enable it with:
 
 ```sh
 pnpm hermes:webapp:enable
@@ -483,20 +494,10 @@ docker exec hermes hermes config set webapp.enabled true
 docker exec hermes hermes config set webapp.host 0.0.0.0
 docker exec hermes hermes config set webapp.port 9120
 docker exec hermes hermes config set webapp.public_url "http://localhost:9120"
-docker rm -f hermes
-docker run -d \
-  --name hermes \
-  --restart unless-stopped \
-  --shm-size=1g \
-  -e HERMES_UID="$(id -u)" \
-  -e HERMES_GID="$(id -g)" \
-  -v "$HOME/Projects/AI/.hermes:/opt/data" \
-  -p 8642:8642 \
-  -p 127.0.0.1:9120:9120 \
-  nousresearch/hermes-agent:latest gateway run
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml up -d --force-recreate hermes
 ```
 
-If the Webapp is already enabled in config and you only need to republish the port:
+If the Webapp is already enabled in config and you only need to recreate the container:
 
 ```sh
 pnpm hermes:webapp:start
@@ -516,17 +517,7 @@ This runs:
 
 ```sh
 docker exec -it hermes hermes webapp password --username admin
-docker rm -f hermes
-docker run -d \
-  --name hermes \
-  --restart unless-stopped \
-  --shm-size=1g \
-  -e HERMES_UID="$(id -u)" \
-  -e HERMES_GID="$(id -g)" \
-  -v "$HOME/Projects/AI/.hermes:/opt/data" \
-  -p 8642:8642 \
-  -p 127.0.0.1:9120:9120 \
-  nousresearch/hermes-agent:latest gateway run
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml up -d --force-recreate hermes
 ```
 
 Then open `http://localhost:9120` and sign in.
@@ -551,22 +542,10 @@ The API server is off until you enable it. To bind it beyond the container loopb
 pnpm hermes:api:start
 ```
 
-This recreates the container and prints the generated `API_SERVER_KEY`. It runs:
+This writes `API_SERVER_ENABLED=true`, `API_SERVER_HOST=0.0.0.0`, and a generated `API_SERVER_KEY` to `~/Projects/AI/.hermes/.env`, prints the key, and recreates the container:
 
 ```sh
-docker rm -f hermes
-docker run -d \
-  --name hermes \
-  --restart unless-stopped \
-  --shm-size=1g \
-  -e HERMES_UID="$(id -u)" \
-  -e HERMES_GID="$(id -g)" \
-  -v "$HOME/Projects/AI/.hermes:/opt/data" \
-  -p 127.0.0.1:8642:8642 \
-  -e API_SERVER_ENABLED=true \
-  -e API_SERVER_HOST=0.0.0.0 \
-  -e API_SERVER_KEY="$(openssl rand -hex 32)" \
-  nousresearch/hermes-agent:latest gateway run
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml up -d --force-recreate hermes
 ```
 
 To reuse a key, set `API_SERVER_KEY` before running the script.
@@ -578,7 +557,7 @@ Bind published ports to `127.0.0.1` unless you understand the risk of opening th
 If Ollama or vLLM runs on the host:
 
 - **macOS:** set `base_url` to `http://host.docker.internal:11434/v1` for Ollama, or `:8000/v1` for vLLM
-- **Linux:** use `--network host` and `http://127.0.0.1:11434/v1`. With host networking, `-p` is ignored
+- **Linux:** set `network_mode: host` on the service and use `http://127.0.0.1:11434/v1`. Remove the service's `ports` and `networks` entries when using host networking
 
 Example `~/Projects/AI/.hermes/config.yaml` on macOS:
 
@@ -623,9 +602,8 @@ This runs:
 
 ```sh
 docker stop hermes
-docker run --rm \
-  -v "$HOME/Projects/AI/.hermes:/opt/data" \
-  nousresearch/hermes-agent:latest \
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml \
+  run --rm -T hermes \
   python3 -c "import sqlite3; print(sqlite3.connect('/opt/data/state.db').execute('PRAGMA journal_mode=DELETE').fetchone()[0])"
 ```
 
@@ -648,23 +626,15 @@ These run:
 
 ```sh
 docker volume create hermes-data
-docker run -it --rm \
-  -v hermes-data:/opt/data \
-  nousresearch/hermes-agent:latest setup
-docker run -d \
-  --name hermes \
-  --restart unless-stopped \
-  --shm-size=1g \
-  -v hermes-data:/opt/data \
-  -p 8642:8642 \
-  nousresearch/hermes-agent:latest gateway run
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml -f docker/hermes/docker-compose.volume.yml run --rm hermes setup
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml -f docker/hermes/docker-compose.volume.yml up -d hermes
 ```
+
+Later `pnpm hermes:*` commands keep using the volume while that container exists. If you remove the container with `pnpm hermes:rm`, start it again with `pnpm hermes:start:volume`.
 
 ## Upgrade
 
 Docker installs do not use `hermes update`. Pull a new image and recreate the container. The data directory is kept. The new image migrates `config.yaml` and `.env` and writes timestamped backups first.
-
-**docker run**
 
 ```sh
 pnpm hermes:upgrade
@@ -673,31 +643,11 @@ pnpm hermes:upgrade
 This runs:
 
 ```sh
-docker pull nousresearch/hermes-agent:latest
-docker rm -f hermes
-docker run -d \
-  --name hermes \
-  --restart unless-stopped \
-  --shm-size=1g \
-  -e HERMES_UID="$(id -u)" \
-  -e HERMES_GID="$(id -g)" \
-  -v "$HOME/Projects/AI/.hermes:/opt/data" \
-  -p 8642:8642 \
-  nousresearch/hermes-agent:latest gateway run
+docker compose -f docker/hermes/docker-compose.yml pull hermes
+HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml up -d --force-recreate hermes
 ```
 
-**Compose**
-
-```sh
-pnpm hermes:compose:upgrade
-```
-
-This runs:
-
-```sh
-docker compose -f docker/hermes/docker-compose.yml pull
-docker compose -f docker/hermes/docker-compose.yml up -d
-```
+`pnpm hermes:compose:upgrade` does the same thing.
 
 Set `HERMES_SKIP_CONFIG_MIGRATION=1` only if you need to inspect config before the new image rewrites it.
 
@@ -712,7 +662,7 @@ pnpm hermes:stop
 This runs:
 
 ```sh
-docker stop hermes
+docker compose -f docker/hermes/docker-compose.yml stop hermes
 ```
 
 Remove the container. Data in `~/Projects/AI/.hermes` remains:
@@ -724,7 +674,7 @@ pnpm hermes:rm
 This runs:
 
 ```sh
-docker rm -f hermes
+docker compose -f docker/hermes/docker-compose.yml rm -sf hermes
 ```
 
 Remove the image:
@@ -757,10 +707,10 @@ mkdir -p ~/Projects/AI/.hermes
 | Problem | What to do |
 | --- | --- |
 | Container exits immediately | Run `pnpm hermes:logs`. Finish the setup wizard so `.env` exists. Check for port conflicts on `8642` or `9120`. |
-| `hermes` container is stopped | Run `pnpm hermes:start`. If the named container already exists, start reuses it instead of creating a second one. |
+| `hermes` container is stopped | Run `pnpm hermes:start`. Compose starts the existing `hermes` service. |
 | Permission denied on `~/Projects/AI/.hermes` | `pnpm hermes:start` already sets `HERMES_UID` / `HERMES_GID` to the host user. On a NAS, match the share owner. |
-| Browser tools fail | Recreate the container with `--shm-size=1g`. Allocate at least 2 GB of memory. |
-| Gateway stuck after a network drop | `pnpm hermes:restart`. `--restart unless-stopped` handles most transient failures. |
+| Browser tools fail | Keep `shm_size: 1g` in `docker/hermes/docker-compose.yml`. Allocate at least 2 GB of memory. |
+| Gateway stuck after a network drop | `pnpm hermes:restart`. `restart: unless-stopped` handles most transient failures. |
 | `state.db` WAL warnings on Docker Desktop | Run `pnpm hermes:db:delete-journal`, or move data to a named volume. |
 | No output in `docker logs` | Gateway file logs live at `~/Projects/AI/.hermes/logs/gateways/default/current`. Run `pnpm hermes:logs:file`. |
 | Need the image version | `pnpm hermes:image:version` |
@@ -798,7 +748,7 @@ pnpm hermes:restart
 This runs:
 
 ```sh
-docker restart hermes
+docker compose -f docker/hermes/docker-compose.yml restart hermes
 ```
 
 ## pnpm script reference
@@ -807,12 +757,12 @@ docker restart hermes
 | --- | --- |
 | `pnpm hermes:docker:check` | `docker version` and `docker compose version` |
 | `pnpm hermes:init` | `mkdir -p ~/Projects/AI/.hermes` |
-| `pnpm hermes:pull` | `docker pull nousresearch/hermes-agent:latest` |
+| `pnpm hermes:pull` | `docker compose -f docker/hermes/docker-compose.yml pull hermes` |
 | `pnpm hermes:setup` | Interactive first-time setup |
 | `pnpm hermes:setup:portal` | Nous Portal setup |
 | `pnpm hermes:gateway:setup` | Messaging gateway setup |
-| `pnpm hermes:start` | Start the existing `hermes` container, or create it if missing |
-| `pnpm hermes:ps` | `docker ps --filter name=hermes` |
+| `pnpm hermes:start` | `docker compose -f docker/hermes/docker-compose.yml up -d hermes` |
+| `pnpm hermes:ps` | `docker ps --filter name=^hermes$` |
 | `pnpm hermes:logs` | `docker logs --tail 50 hermes` |
 | `pnpm hermes:logs:follow` | `docker logs -f hermes` |
 | `pnpm hermes:logs:file` | `tail -F ~/Projects/AI/.hermes/logs/gateways/default/current` |
@@ -829,24 +779,24 @@ docker restart hermes
 | `pnpm hermes:mcp:test` | Probe the `fetch` and `playwright` MCP servers |
 | `pnpm hermes:web:extract:firecrawl` | Set `web.extract_backend` to `firecrawl` |
 | `pnpm hermes:slack:manifest` | `docker exec hermes hermes slack manifest --agent-view --write` |
-| `pnpm hermes:compose:up` | `docker compose -f docker/hermes/docker-compose.yml up -d` |
-| `pnpm hermes:compose:logs` | `docker compose -f docker/hermes/docker-compose.yml logs -f` |
-| `pnpm hermes:compose:pull` | `docker compose -f docker/hermes/docker-compose.yml pull` |
+| `pnpm hermes:compose:up` | `docker compose -f docker/hermes/docker-compose.yml up -d hermes` |
+| `pnpm hermes:compose:logs` | `docker compose -f docker/hermes/docker-compose.yml logs -f hermes` |
+| `pnpm hermes:compose:pull` | `docker compose -f docker/hermes/docker-compose.yml pull hermes` |
 | `pnpm hermes:compose:upgrade` | Pull and recreate the Compose service |
-| `pnpm hermes:webapp:enable` | Enable the Webapp in config and recreate the container with port `9120` |
-| `pnpm hermes:webapp:start` | Recreate the container with port `9120` |
+| `pnpm hermes:webapp:enable` | Enable the Webapp in config and recreate the container |
+| `pnpm hermes:webapp:start` | Recreate the container |
 | `pnpm hermes:webapp:password` | Set the Webapp username and password, then recreate the container |
 | `pnpm hermes:webapp:auth` | `docker exec -it hermes hermes auth add nous` |
 | `pnpm hermes:webapp:register` | Register the Webapp public URL |
-| `pnpm hermes:api:start` | Recreate the container with the API server enabled |
+| `pnpm hermes:api:start` | Enable the API server in `.env` and recreate the container |
 | `pnpm hermes:db:delete-journal` | Convert `state.db` to `DELETE` journal mode |
 | `pnpm hermes:volume:create` | `docker volume create hermes-data` |
 | `pnpm hermes:setup:volume` | Setup against the named volume |
 | `pnpm hermes:start:volume` | Start the gateway on the named volume |
 | `pnpm hermes:upgrade` | Pull, remove, and recreate the gateway container |
-| `pnpm hermes:stop` | `docker stop hermes` |
-| `pnpm hermes:restart` | `docker restart hermes` |
-| `pnpm hermes:rm` | `docker rm -f hermes` |
+| `pnpm hermes:stop` | `docker compose -f docker/hermes/docker-compose.yml stop hermes` |
+| `pnpm hermes:restart` | `docker compose -f docker/hermes/docker-compose.yml restart hermes` |
+| `pnpm hermes:rm` | `docker compose -f docker/hermes/docker-compose.yml rm -sf hermes` |
 | `pnpm hermes:rmi` | `docker rmi nousresearch/hermes-agent:latest` |
 | `pnpm hermes:data:wipe` | Reset `~/Projects/AI/.hermes` |
 | `pnpm hermes:stats` | `docker stats hermes` |

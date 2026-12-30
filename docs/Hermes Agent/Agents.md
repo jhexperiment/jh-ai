@@ -1,0 +1,267 @@
+# Isolate a Hermes Agent in Its Own Docker Container
+
+This guide creates a new Hermes profile and runs it in a separate container. A profile on its own only separates Hermes state such as config, memory, and sessions. The separate container and data directory are what isolate it.
+
+Run the `pnpm hermes:agent:*` commands from the repository root and pass the agent name after each one. Each agent is a service in `docker/hermes/docker-compose.yml`, and the scripts read its container name, data directory, and ports from that file. The examples use `modulo`, which is already defined there.
+
+For an agent named `modulo`, the scripts use:
+
+- Compose service: `modulo`
+- Container: `hermes-modulo`
+- Network: `hermes_modulo`
+- Data directory: `~/Projects/AI/.hermes-modulo`
+- Source profile: `~/Projects/AI/.hermes/profiles/modulo`
+
+Official references:
+
+- [Profiles](https://hermesagent.com/docs/user-guide/profiles)
+- [Docker setup](https://hermesagent.com/docs/user-guide/docker#when-you-do-want-a-separate-container)
+
+## 0. Define the service
+
+To add another agent, add a service and a matching network to `docker/hermes/docker-compose.yml` with unused host ports:
+
+```yaml
+services:
+  personal:
+    <<: *hermes
+    container_name: ${HERMES_CONTAINER:-hermes}-personal
+    ports:
+      - "127.0.0.1:8644:8642"
+      - "127.0.0.1:9122:9120"
+    volumes:
+      - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-personal:/opt/data
+    networks: [personal]
+
+networks:
+  personal:
+```
+
+The service name must match the agent name you pass to the scripts. The scripts refuse a service that shares a container name, data directory, or network with another service.
+
+## 1. Create the profile
+
+Create the profile inside the running `hermes` container:
+
+```sh
+pnpm hermes:agent:create modulo
+```
+
+This runs:
+
+```sh
+docker exec -it hermes hermes profile create modulo --isolated-auth --no-alias
+```
+
+This puts the new profile in `~/Projects/AI/.hermes/profiles/modulo`. It inherits the current model and `CURSOR_API_KEY`, and leaves out the Slack tokens. `--isolated-auth` gives it its own copy of `auth.json`, which it needs once it leaves the shared directory.
+
+Pass other `hermes profile create` options after the name:
+
+```sh
+pnpm hermes:agent:create modulo --clone
+pnpm hermes:agent:create modulo --no-credentials
+```
+
+- `--clone` also copies the config, `SOUL.md`, skills, memories, and plugins.
+- `--no-credentials` starts with no keys or model, for fully separate credentials. The script drops `--isolated-auth` when you use it.
+
+## 2. Move it to its own directory
+
+```sh
+pnpm hermes:agent:move modulo
+```
+
+This stops the original container so the profile's database is not being written during the copy, then starts it again. It refuses to overwrite an existing `~/Projects/AI/.hermes-modulo`.
+
+This runs:
+
+```sh
+docker stop hermes
+
+mkdir -m 700 ~/Projects/AI/.hermes-modulo
+rsync -a \
+  --exclude '/gateway.lock' --exclude '/gateway.pid' --exclude '/gateway.sock' \
+  --exclude '/gateway_state.json' --exclude '/runtime/' --exclude '/cache/' \
+  ~/Projects/AI/.hermes/profiles/modulo/ ~/Projects/AI/.hermes-modulo/
+chmod 700 ~/Projects/AI/.hermes-modulo
+
+docker start hermes
+```
+
+In the new container, this profile becomes that install's `default` profile. Copy the files directly. `hermes profile export` strips credentials, and `hermes profile import` cannot replace `default`.
+
+## 3. Start the isolated container
+
+```sh
+pnpm hermes:agent:start modulo
+```
+
+This runs:
+
+```sh
+export HERMES_UID="$(id -u)"
+export HERMES_GID="$(id -g)"
+docker compose -f docker/hermes/docker-compose.yml up -d modulo
+```
+
+The `modulo` service mounts only `~/Projects/AI/.hermes-modulo` and publishes `8643` for the API and `9121` for the Web UI on `127.0.0.1`. Sharing `~/Projects/AI/.hermes` would remove the isolation and can corrupt Hermes data. Its dedicated network keeps it apart from the `hermes` container.
+
+Change ports in the service definition. To change resource limits for one agent, override `deploy.resources.limits` in that service.
+
+The `modulo` service also mounts `~/Projects/modulo-canton-app-hermes` read-write at `/workspace/modulo-canton-app-hermes`. Its `HERMES_WRITE_SAFE_ROOT` includes that path so the file tools can edit the project. To start the agent's work there:
+
+```sh
+pnpm hermes:agent:cli modulo config set terminal.cwd /workspace/modulo-canton-app-hermes
+pnpm hermes:agent:restart modulo
+```
+
+## 4. Restore what the profile borrowed from the original install
+
+A profile created without `--clone` relies on the `cursor-provider` plugin in the main install. Install it in the new container:
+
+```sh
+pnpm hermes:agent:cursor:plugin modulo
+```
+
+This runs:
+
+```sh
+docker exec -it hermes-modulo hermes plugins install cursor-provider
+docker compose -f docker/hermes/docker-compose.yml restart modulo
+docker exec hermes-modulo hermes doctor
+```
+
+If you used `--no-credentials`, also add a key and choose a model:
+
+```sh
+pnpm hermes:agent:cursor:auth modulo
+pnpm hermes:agent:model modulo
+```
+
+This runs:
+
+```sh
+docker exec -it hermes-modulo hermes auth add cursor
+docker exec -it hermes-modulo hermes model
+```
+
+If you used `--clone`, check these copied settings:
+
+- The `hermes-docs` MCP server points to `/opt/data/hermes-docs-mcp/`. Copy that folder with `pnpm hermes:agent:docs:copy modulo`, or remove the MCP entry with `pnpm hermes:agent:docs:remove modulo`.
+- The dashboard login and session secret match the original install. Set a new password with `pnpm hermes:agent:webapp modulo`.
+
+## Optional: Web UI
+
+```sh
+pnpm hermes:agent:webapp modulo
+```
+
+This runs:
+
+```sh
+docker exec hermes-modulo hermes config set webapp.enabled true
+docker exec hermes-modulo hermes config set webapp.host 0.0.0.0
+docker exec hermes-modulo hermes config set webapp.port 9120
+docker exec hermes-modulo hermes config set webapp.public_url "http://localhost:9121"
+docker exec -it hermes-modulo hermes webapp password --username admin
+docker compose -f docker/hermes/docker-compose.yml restart modulo
+```
+
+The script reads the host port from the Compose service. Override the username with `HERMES_WEBAPP_USER`. Then open `http://localhost:9121` and sign in.
+
+## Optional: OpenAI-compatible API
+
+Port `8643` on the host forwards to the container's API server, which stays off until you enable it.
+
+```sh
+pnpm hermes:agent:api modulo
+```
+
+This writes the following lines to `~/Projects/AI/.hermes-modulo/.env`, restarts the container, and prints the generated key:
+
+```sh
+API_SERVER_ENABLED=true
+API_SERVER_HOST=0.0.0.0
+API_SERVER_KEY=<new key>
+```
+
+To reuse a key, set `API_SERVER_KEY` before running the script.
+
+## Optional: Slack
+
+Create a separate Slack app for this agent and add its tokens to `~/Projects/AI/.hermes-modulo/.env`. Follow the [Slack steps](Installation.md#optional-slack) in the installation guide, using the agent scripts:
+
+```sh
+pnpm hermes:agent:slack:manifest modulo
+pnpm hermes:agent:restart modulo
+```
+
+## 5. Remove the original copy
+
+Once the new container works, delete the leftover profile from the first one:
+
+```sh
+pnpm hermes:agent:delete-profile modulo
+```
+
+This runs:
+
+```sh
+docker exec -it hermes hermes profile delete modulo
+```
+
+## Managing the new container
+
+Use the `pnpm hermes:agent:*` scripts for the new container. The original `pnpm hermes:*` scripts target only the `hermes` service.
+
+To run any other Hermes command in the new container, pass it after the agent name:
+
+```sh
+pnpm hermes:agent:cli modulo mcp list
+```
+
+## Alternative: start from an empty directory
+
+If the new agent does not need to inherit anything from the current install, skip steps 1, 2, and 5. Create an empty data directory and run setup against it:
+
+```sh
+pnpm hermes:agent:setup modulo
+```
+
+This runs:
+
+```sh
+mkdir -m 700 ~/Projects/AI/.hermes-modulo
+export HERMES_UID="$(id -u)"
+export HERMES_GID="$(id -g)"
+docker compose -f docker/hermes/docker-compose.yml run --rm modulo setup
+```
+
+Then start the container as in step 3. To use Cursor models, install `cursor-provider` and add a key as in step 4.
+
+## pnpm script reference
+
+| Script | What it does |
+| --- | --- |
+| `pnpm hermes:agent:create <name> [options]` | Create the profile in the original `hermes` container |
+| `pnpm hermes:agent:move <name>` | Copy the profile into its own data directory |
+| `pnpm hermes:agent:setup <name>` | Run interactive setup against the agent's data directory |
+| `pnpm hermes:agent:start <name>` | Start the agent's Compose service |
+| `pnpm hermes:agent:upgrade <name>` | Pull the image and recreate the agent's Compose service |
+| `pnpm hermes:agent:stop <name>` | Stop the agent container |
+| `pnpm hermes:agent:restart <name>` | Restart the agent container |
+| `pnpm hermes:agent:rm <name>` | Remove the agent container, keeping its data |
+| `pnpm hermes:agent:ps <name>` | Show the agent container |
+| `pnpm hermes:agent:logs <name>` | Show the last 50 log lines |
+| `pnpm hermes:agent:status <name>` | `hermes status --full` |
+| `pnpm hermes:agent:doctor <name>` | `hermes doctor` |
+| `pnpm hermes:agent:cli <name> [args]` | Run any Hermes command in the agent container |
+| `pnpm hermes:agent:cursor:plugin <name>` | Install `cursor-provider`, restart, and run `hermes doctor` |
+| `pnpm hermes:agent:cursor:auth <name>` | `hermes auth add cursor` |
+| `pnpm hermes:agent:model <name>` | `hermes model` |
+| `pnpm hermes:agent:docs:copy <name>` | Copy `hermes-docs-mcp` from the original install |
+| `pnpm hermes:agent:docs:remove <name>` | Remove the `hermes-docs` MCP entry |
+| `pnpm hermes:agent:webapp <name>` | Enable the Web UI, set its password, and restart |
+| `pnpm hermes:agent:api <name>` | Enable the API server with a new key and restart |
+| `pnpm hermes:agent:slack:manifest <name>` | Write the Slack app manifest |
+| `pnpm hermes:agent:delete-profile <name>` | Delete the leftover profile from the original install |

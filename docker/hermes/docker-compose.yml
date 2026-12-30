@@ -1,24 +1,53 @@
 name: hermes
 
+# Shared settings for every Hermes service. Each service below is one
+# isolated agent with its own container, data directory, ports, and network.
+x-hermes: &hermes
+  image: ${HERMES_IMAGE:-nousresearch/hermes-agent:latest}
+  restart: unless-stopped
+  shm_size: 1g
+  command: ["gateway", "run"]
+  environment: &hermes-env
+    HERMES_UID: ${HERMES_UID:-10000}
+    HERMES_GID: ${HERMES_GID:-10000}
+    # Uncomment to forward keys from the host environment to every service:
+    # ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+    # OPENAI_API_KEY: ${OPENAI_API_KEY}
+  deploy:
+    resources:
+      limits:
+        memory: 4G
+        cpus: "2.0"
+
 services:
   hermes:
-    image: nousresearch/hermes-agent:latest
-    container_name: hermes
-    restart: unless-stopped
-    shm_size: 1g
-    command: ["gateway", "run"]
+    <<: *hermes
+    container_name: ${HERMES_CONTAINER:-hermes}
     ports:
-      - "8642:8642"
+      - "127.0.0.1:8642:8642"
+      - "127.0.0.1:9120:9120"
     volumes:
-      - ${HOME}/Projects/AI/.hermes:/opt/data
+      - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}:/opt/data
+    networks: [hermes]
+
+  modulo:
+    <<: *hermes
+    container_name: ${HERMES_CONTAINER:-hermes}-modulo
+    ports:
+      - "127.0.0.1:8643:8642"
+      - "127.0.0.1:9121:9120"
     environment:
-      - HERMES_UID=${HERMES_UID:-10000}
-      - HERMES_GID=${HERMES_GID:-10000}
-      # Uncomment to forward keys from the host environment instead of ~/Projects/AI/.hermes/.env:
-      # - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      # - OPENAI_API_KEY=${OPENAI_API_KEY}
-    deploy:
-      resources:
-        limits:
-          memory: 4G
-          cpus: "2.0"
+      <<: *hermes-env
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/modulo-canton-app-hermes
+    volumes:
+      - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-modulo:/opt/data
+      - type: bind
+        source: ${HOME}/Projects/modulo-canton-app-hermes
+        target: /workspace/modulo-canton-app-hermes
+        bind:
+          create_host_path: false
+    networks: [modulo]
+
+networks:
+  hermes:
+  modulo:

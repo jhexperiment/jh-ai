@@ -9,21 +9,25 @@ NAME="${HERMES_CONTAINER:-hermes}"
 DATA="${HERMES_DATA_DIR:-$HOME/Projects/AI/.hermes}"
 VOLUME_NAME="${HERMES_VOLUME:-hermes-data}"
 COMPOSE_FILE="$ROOT/docker/hermes/docker-compose.yml"
+VOLUME_COMPOSE_FILE="$ROOT/docker/hermes/docker-compose.volume.yml"
+SERVICE=hermes
+USE_VOLUME=0
+
+HERMES_UID=$(id -u)
+HERMES_GID=$(id -g)
+export HERMES_IMAGE="$IMAGE" HERMES_CONTAINER="$NAME" HERMES_DATA_DIR="$DATA" HERMES_VOLUME="$VOLUME_NAME"
+export HERMES_UID HERMES_GID
 
 ensure_data_dir() {
   mkdir -p "$DATA"
 }
 
-data_mount() {
-  printf '%s' "$DATA:/opt/data"
-}
-
-uid_gid_flags() {
-  printf '%s' "-e HERMES_UID=$(id -u) -e HERMES_GID=$(id -g)"
-}
-
-remove_container() {
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+compose() {
+  if [ "$USE_VOLUME" = 1 ]; then
+    docker compose -f "$COMPOSE_FILE" -f "$VOLUME_COMPOSE_FILE" "$@"
+  else
+    docker compose -f "$COMPOSE_FILE" "$@"
+  fi
 }
 
 container_running() {
@@ -34,12 +38,28 @@ container_exists() {
   docker ps -a --format '{{.Names}}' | grep -qx "$NAME"
 }
 
+legacy_container() {
+  container_exists && [ -z "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$NAME")" ]
+}
+
+# Keep using the named volume when the existing container was started on it.
+detect_volume() {
+  mount_type=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/opt/data"}}{{.Type}}{{end}}{{end}}' "$NAME" 2>/dev/null || true)
+  if [ "$mount_type" = volume ]; then
+    USE_VOLUME=1
+  fi
+}
+
+one_shot() {
+  ensure_data_dir
+  compose run --rm "$SERVICE" "$@"
+}
+
 run_hermes() {
   if container_running; then
     docker exec -it "$NAME" hermes "$@"
   else
-    ensure_data_dir
-    docker run -it --rm -v "$(data_mount)" "$IMAGE" "$@"
+    one_shot "$@"
   fi
 }
 
@@ -48,17 +68,12 @@ run_hermes_nontty() {
     docker exec "$NAME" hermes "$@"
   else
     ensure_data_dir
-    docker run --rm -v "$(data_mount)" "$IMAGE" "$@"
+    compose run --rm -T "$SERVICE" "$@"
   fi
 }
 
 run_hermes_stdin() {
-  if container_running; then
-    docker exec -i "$NAME" hermes "$@"
-  else
-    ensure_data_dir
-    docker run -i --rm -v "$(data_mount)" "$IMAGE" "$@"
-  fi
+  run_hermes_nontty "$@"
 }
 
 mcp_configured() {
@@ -82,19 +97,33 @@ add_mcp_server() {
 
 run_gateway() {
   ensure_data_dir
-  # shellcheck disable=SC2046
-  docker run -d \
-    --name "$NAME" \
-    --restart unless-stopped \
-    --shm-size=1g \
-    $(uid_gid_flags) \
-    -v "$(data_mount)" \
-    "$@" \
-    "$IMAGE" gateway run
+  if legacy_container; then
+    echo "Replacing the old docker run container $NAME with the Compose service."
+    docker stop "$NAME" >/dev/null
+    docker rm "$NAME" >/dev/null
+  fi
+  compose up -d "$@" "$SERVICE"
+}
+
+set_env() {
+  key=$1
+  value=$2
+  file="$DATA/.env"
+  [ -f "$file" ] || (umask 077 && : >"$file")
+  tmp=$(mktemp "$DATA/.env.XXXXXX")
+  grep -v "^$key=" "$file" >"$tmp" || true
+  printf '%s=%s\n' "$key" "$value" >>"$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" "$file"
 }
 
 cmd="${1:-}"
 shift || true
+
+case "$cmd" in
+  docker-check | init | data-wipe | logs-file | volume-create | start-volume | setup-volume | image-version | rmi) ;;
+  *) detect_volume ;;
+esac
 
 case "$cmd" in
   docker-check)
@@ -106,29 +135,22 @@ case "$cmd" in
     echo "Hermes data directory: $DATA"
     ;;
   pull)
-    docker pull "$IMAGE"
+    compose pull "$SERVICE"
     ;;
   setup)
-    ensure_data_dir
-    docker run -it --rm -v "$(data_mount)" "$IMAGE" setup
+    one_shot setup
     ;;
   setup-portal)
-    ensure_data_dir
-    docker run -it --rm -v "$(data_mount)" "$IMAGE" setup --portal
+    one_shot setup --portal
     ;;
   gateway-setup)
-    ensure_data_dir
-    docker run -it --rm -v "$(data_mount)" "$IMAGE" gateway setup
+    one_shot gateway setup
     ;;
   start)
-    if container_exists; then
-      docker start "$NAME"
-    else
-      run_gateway -p 8642:8642
-    fi
+    run_gateway
     ;;
   ps)
-    docker ps --filter "name=$NAME"
+    docker ps --filter "name=^$NAME\$"
     ;;
   logs)
     docker logs --tail 50 "$NAME"
@@ -146,8 +168,7 @@ case "$cmd" in
     docker exec "$NAME" hermes status --full
     ;;
   chat)
-    ensure_data_dir
-    docker run -it --rm -v "$(data_mount)" "$IMAGE"
+    one_shot chat
     ;;
   cli)
     docker exec -it "$NAME" /opt/hermes/.venv/bin/hermes
@@ -193,18 +214,17 @@ case "$cmd" in
     tail -F "$DATA/logs/gateways/default/current"
     ;;
   compose-up)
-    ensure_data_dir
-    HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f "$COMPOSE_FILE" up -d
+    run_gateway
     ;;
   compose-logs)
-    docker compose -f "$COMPOSE_FILE" logs -f
+    compose logs -f "$SERVICE"
     ;;
   compose-pull)
-    docker compose -f "$COMPOSE_FILE" pull
+    compose pull "$SERVICE"
     ;;
-  compose-upgrade)
-    docker compose -f "$COMPOSE_FILE" pull
-    HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f "$COMPOSE_FILE" up -d
+  compose-upgrade | upgrade)
+    compose pull "$SERVICE"
+    run_gateway --force-recreate
     ;;
   webapp-enable)
     ensure_data_dir
@@ -212,24 +232,20 @@ case "$cmd" in
     run_hermes_nontty config set webapp.host 0.0.0.0
     run_hermes_nontty config set webapp.port 9120
     run_hermes_nontty config set webapp.public_url "http://localhost:9120"
-    remove_container
-    run_gateway -p 8642:8642 -p 127.0.0.1:9120:9120
+    run_gateway --force-recreate
     echo "Webapp enabled at http://localhost:9120"
     ;;
   webapp-start)
-    remove_container
-    run_gateway -p 8642:8642 -p 127.0.0.1:9120:9120
+    run_gateway --force-recreate
     ;;
   webapp-password)
     username="${HERMES_WEBAPP_USER:-admin}"
     if container_running; then
       docker exec -it "$NAME" hermes webapp password --username "$username"
-      remove_container
-      run_gateway -p 8642:8642 -p 127.0.0.1:9120:9120
+      run_gateway --force-recreate
       echo "Webapp password set. Open http://localhost:9120 and sign in as $username"
     else
-      ensure_data_dir
-      docker run -it --rm -v "$(data_mount)" "$IMAGE" webapp password --username "$username"
+      one_shot webapp password --username "$username"
       echo "Webapp password set. Start the Webapp with: pnpm hermes:webapp:start"
     fi
     ;;
@@ -240,50 +256,61 @@ case "$cmd" in
     docker exec "$NAME" hermes webapp register --public-url "${HERMES_WEBAPP_URL:-http://localhost:9120}"
     ;;
   api-start)
-    remove_container
+    ensure_data_dir
     API_SERVER_KEY="${API_SERVER_KEY:-$(openssl rand -hex 32)}"
+    if [ "${#API_SERVER_KEY}" -lt 8 ]; then
+      echo "API_SERVER_KEY must be at least 8 characters." >&2
+      exit 1
+    fi
+    if [ "$USE_VOLUME" = 1 ]; then
+      run_hermes_nontty config set API_SERVER_ENABLED true
+      run_hermes_nontty config set API_SERVER_HOST 0.0.0.0
+      run_hermes_nontty config set API_SERVER_KEY "$API_SERVER_KEY"
+    else
+      set_env API_SERVER_ENABLED true
+      set_env API_SERVER_HOST 0.0.0.0
+      set_env API_SERVER_KEY "$API_SERVER_KEY"
+    fi
     echo "API_SERVER_KEY=$API_SERVER_KEY"
-    run_gateway \
-      -p 127.0.0.1:8642:8642 \
-      -e API_SERVER_ENABLED=true \
-      -e API_SERVER_HOST=0.0.0.0 \
-      -e "API_SERVER_KEY=$API_SERVER_KEY"
+    run_gateway --force-recreate
     ;;
   db-delete-journal)
     docker stop "$NAME" >/dev/null 2>&1 || true
-    docker run --rm \
-      -v "$(data_mount)" \
-      "$IMAGE" \
+    ensure_data_dir
+    compose run --rm -T "$SERVICE" \
       python3 -c "import sqlite3; print(sqlite3.connect('/opt/data/state.db').execute('PRAGMA journal_mode=DELETE').fetchone()[0])"
     ;;
   volume-create)
     docker volume create "$VOLUME_NAME"
     ;;
   start-volume)
-    docker run -d \
-      --name "$NAME" \
-      --restart unless-stopped \
-      --shm-size=1g \
-      -v "$VOLUME_NAME:/opt/data" \
-      -p 8642:8642 \
-      "$IMAGE" gateway run
+    USE_VOLUME=1
+    run_gateway
     ;;
   setup-volume)
-    docker run -it --rm -v "$VOLUME_NAME:/opt/data" "$IMAGE" setup
-    ;;
-  upgrade)
-    docker pull "$IMAGE"
-    remove_container
-    run_gateway -p 8642:8642
+    USE_VOLUME=1
+    one_shot setup
     ;;
   stop)
-    docker stop "$NAME"
+    if legacy_container; then
+      docker stop "$NAME"
+    else
+      compose stop "$SERVICE"
+    fi
     ;;
   restart)
-    docker restart "$NAME"
+    if legacy_container; then
+      docker restart "$NAME"
+    else
+      compose restart "$SERVICE"
+    fi
     ;;
   rm)
-    docker rm -f "$NAME"
+    if legacy_container; then
+      docker rm -f "$NAME"
+    else
+      compose rm -sf "$SERVICE"
+    fi
     ;;
   rmi)
     docker rmi "$IMAGE"

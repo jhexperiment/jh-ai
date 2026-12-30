@@ -1,190 +1,622 @@
 # Hermes Agent Examples
 
-Ways people on [r/hermesagent](https://www.reddit.com/r/hermesagent/) are using Hermes Agent, collected in December 2026. Each example links to the post or thread it came from. These are self-reported setups. Where the source explains how something was built, a *Technical* line summarizes it.
+Ways people on [r/hermesagent](https://www.reddit.com/r/hermesagent/) are using Hermes Agent, collected in December 2026 from the posts and the comment threads under them. Each example links to the post or thread it came from. These are self-reported setups. Where the source explains how something was built, a *Technical* list records those implementation details.
 
 ## Personal assistant
 
 - **Proactive daily assistant.** Sorts email into cards, flags calendar clashes, follows orders and restocks, and messages only when something is worth knowing. Small scripts decide when to wake the model, and code enforces quiet hours and a daily cap. [Source](https://www.reddit.com/r/hermesagent/comments/1ymdsv8/)
-  - *Technical:* Runs on an old MacBook with a custom phone app. Scripts poll every few minutes and wake the model on events. Browser work goes to a separate agent with its own macOS user account and password vault.
+  - *Technical:*
+    - Runs on an old MacBook, talked to through a custom phone app.
+    - Scripts poll every few minutes with no model involved, and wake it if the app just opened and the last check is old, if a followed email arrived, or if a self-set time arrived.
+    - Deliveries can be checked hourly on the day and weekly otherwise. The calendar check and the regular email round stay on fixed times.
+    - Half an hour after the last message it rereads the conversation. Twice a day, at a random time, it reviews the calendar, tasks, and recent notes, then asks one yes-or-no question with buttons.
+    - An ignored suggestion is not repeated unless something new happened, and a quiet decision is logged with the reason.
+    - Email goes through Gemini Decision 2 for probabilities, fixed thresholds, and a card writer with no tools. Login codes are never passed on. Suspicious mail produces only a standard warning with the sender domain.
+    - Web search gets only script-checked facts. The mailbox is read-only, and email is treated as information, never an order, and links are not opened.
+    - Browser work goes to a separate agent with its own macOS user account and password vault, and no access to email, calendar, or memory. A script passes that agent only a short approved request.
+    - The owner can watch, pause, or take over a live browse. It can fill a cart, but paying stays manual.
+    - In the same thread, watchers expire after 30 days unless asked to continue.
 - **Daily and weekly briefs.** An 8 AM Telegram message lists the day's to-dos and meetings for personal life, a side business, and a day job. An evening check-in records what got done, and a Sunday planning session blocks time on the calendar. [Source](https://www.reddit.com/r/hermesagent/comments/1yu17ut/)
-  - *Technical:* Scheduled jobs deliver to Telegram. To-dos and meetings come from a custom dashboard backed by a database and exposed over MCP. The Hermes config is synced daily with a private GitHub repo.
-- **Family logistics.** Reads school emails and message boards and sends a reminder when the kids need to bring something. Also alerts when a spouse adds an event to the family calendar. [Source](https://www.reddit.com/r/hermesagent/comments/1yu17ut/)
-  - *Technical:* Uses the connected email and calendar integrations from the same setup.
-- **Email triage.** Reviews the inbox daily and surfaces only urgent mail. [Source](https://www.reddit.com/r/hermesagent/comments/1yu17ut/) Another setup has a tool-less reader turn email into clean JSON before a second agent triages it. [Source](https://www.reddit.com/r/hermesagent/comments/1yuufif/)
-  - *Technical:* In the second setup, a scrubber script produces the JSON, and a separate orchestrator that cannot read email writes the tagging and filing rules.
+  - *Technical:*
+    - Connected tools include Google Drive, Calendar, Email, Apollo, treg, GitHub, a personal dashboard MCP, and Buffer.
+    - Claude wrote the config into a private GitHub repo, and Hermes syncs that repo daily.
+    - The 6 PM check-in asks what got done and for questions for the next day's client meetings. The Sunday 6 PM plan takes time estimates and writes calendar blocks.
+    - Urgent-only mail notices leave the rest of the inbox marked read.
+    - Others receive a Discord morning reminder from a Google spreadsheet, or a morning briefing plus price watches. [Source](https://www.reddit.com/r/hermesagent/comments/1y9rv84/)
+- **Family logistics.** Reads school emails and message boards and sends a reminder when the kids need to bring something. Also alerts when a spouse adds an event to the family calendar. [Source](https://www.reddit.com/r/hermesagent/comments/1yu17ut/) One setup reads a daycare app that has no web version and copies the messages into a private Discord channel. [Source](https://www.reddit.com/r/hermesagent/comments/1yop22g/)
+  - *Technical:*
+    - The school and calendar setup uses the connected email and calendar integrations.
+    - The daycare setup drives an old Android phone.
+    - A family dashboard on a cheap 50-inch TV at the dinner table is another reported home setup. [Source](https://www.reddit.com/r/hermesagent/comments/1yug0zj/)
+- **Email triage.** Reviews the inbox daily and surfaces only urgent mail. [Source](https://www.reddit.com/r/hermesagent/comments/1yu17ut/) Another setup has a tool-less reader turn email into clean JSON before a second agent triages it. [Source](https://www.reddit.com/r/hermesagent/comments/1yuufif/) Some people classify mail with n8n in front, or have Hermes read Gmail, Migadu, Outlook, and iCloud accounts and draft replies. [Source](https://www.reddit.com/r/hermesagent/comments/1y9rv84/) [Source](https://www.reddit.com/r/hermesagent/comments/1yv3txc/) [Source](https://www.reddit.com/r/hermesagent/comments/1yipw6u/)
+  - *Technical:*
+    - In the JSON setup, a tool-less reader sends mail to a scrubber script that outputs clean JSON. The reader is hardcoded to treat mail as data.
+    - A Courier agent can act but never sees a live email. A separate orchestrator that cannot read email writes the tagging and filing rules.
+    - The author said the default Hermes email connection was not recommended, and that an orchestrator running Claude Opus rebuilt a similar public repo for that stack.
+    - Another setup connects several mailboxes through Dakia, which holds outgoing mail until the owner approves it.
+    - A real-estate setup triages Gmail Workspace, personal Gmail, Outlook, and iCloud over OAuth into one command center and holds every outbound send.
 - **Travel.** Reads a booking email, checks in for the flight when check-in opens, and sends the boarding pass. [Source](https://www.reddit.com/r/hermesagent/comments/1yrt1px/) Others build itinerary PDFs and watch flight prices [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/), or use Hermes as a concierge for last-minute changes while abroad. [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/)
-  - *Technical:* The check-in setup runs Hermes in Docker on a Raspberry Pi and uses a browser MCP on the airline site, with credentials from Vaultwarden ([write-up](https://abhisaha.com/blog/self-hosted-personal-assistant-hermes)). The concierge setup uses DeepSeek and Qwen APIs.
+  - *Technical:*
+    - The check-in setup runs Hermes in Docker on a Raspberry Pi that already hosts more than 60 small apps.
+    - Check-in uses stored seat and meal preferences and skips a preferred seat if it costs extra.
+    - Credentials come from Vaultwarden over SSH through the Bitwarden MCP. Read-only tokens are used where possible.
+    - Playwright saves cookies and local storage so the next visit can reuse the session.
+    - Spending, sending, merging, or submitting waits for Telegram approval ([write-up](https://abhisaha.com/blog/self-hosted-personal-assistant-hermes)).
+    - The author also connected PayPal and Amazon checkout and keeps the linked bank account under €100.
+    - A plugin turns Telegram and WhatsApp tool logs into short progress lines.
+    - The concierge setup uses DeepSeek and Qwen APIs. A law-practice setup plans flights and hotels. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
 - **Commute reports.** A dashboard combines traffic cameras, closures, and nearby ships that could raise a drawbridge. Hermes sends a personalized traffic report every 10 minutes until departure. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
-  - *Technical:* Hermes reads the dashboard page and screenshots the camera feeds. Routes come from Google Maps. Runs locally on Qwen4-35B-A3B with 120K context on an RTX 3090.
+  - *Technical:*
+    - Hermes reads the dashboard page and screenshots the camera feeds, which update every 2 minutes.
+    - Routes come from Google Maps, with a Google Maps API token for a live map.
+    - The commute is 55 miles, and weather-station road conditions were added so a high-elevation job site can decide a work-from-home day.
+    - Bridge lifts come from a bridge-watching service. Commute times are now graphed.
+    - Runs locally on Qwen4-35B-A3B with 120K context on an RTX 3090.
+    - A commenter noted that polling the Google Maps API for pickup times produced a large bill, about £180 in one month.
 - **Local event alerts.** Searches for large weekend events in selected areas and adds them to a self-hosted calendar so the family can avoid the crowds. [Source](https://www.reddit.com/r/hermesagent/comments/1yoj94b/)
-  - *Technical:* Writes to a Radicale calendar and reminders server that syncs to an iPhone. Hermes and Honcho memory run on Proxmox.
+  - *Technical:*
+    - Writes to a Radicale calendar and reminders server that syncs to an iPhone.
+    - Hermes and Honcho memory run on Proxmox, with keys for Claude and OpenAI.
+    - The same setup first watched backups and secondary and OneDrive offsite storage, and sent Telegram alerts.
 - **Appointments and errands.** Books haircuts through a skill that shows the barber's next openings. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/) Also tracks gift deliveries [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/) and files insurance claims for chiropractor visits. [Source](https://www.reddit.com/r/hermesagent/comments/1yv3txc/)
-  - *Technical:* The haircut and package-tracking workflows are saved as reusable Hermes skills.
-- **Keeping in touch.** Keeps a directory of people, checks when each was last contacted by email, text, or call, and looks weekly for news such as a new job. [Source](https://www.reddit.com/r/hermesagent/comments/1yp205g/)
-  - *Technical:* Reads SMS through Beeper and call logs through Termux on Android. News comes from weekly LinkedIn and web searches.
+  - *Technical:*
+    - The haircut workflow is saved as a reusable skill so the barber's next openings can be shown and a slot confirmed.
+    - The gift workflow is a set of "find my package" skills.
+- **Keeping in touch.** Keeps a directory of people, checks when each was last contacted by email, text, or call, and looks weekly for news such as a new job. [Source](https://www.reddit.com/r/hermesagent/comments/1yp205g/) Photos of business cards can also become Outlook contacts. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
+  - *Technical:*
+    - Reads SMS through Beeper and call logs through Termux on Android.
+    - A commenter said Textbee and WolfSMS expose Android texts over MCP.
+    - News comes from weekly LinkedIn and web searches.
+- **Saved places and lists.** Turns Instagram reels and TikToks into running lists of books, coffee shops, and restaurants, with ratings after a visit. Also tracks Costco purchases and adds restock reminders to Todoist. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
+  - *Technical:*
+    - Unstructured notes are filed into an Obsidian wiki, with ratings, reviews, and one-line summaries.
+    - The same setup remembers people met at events.
+- **Bookmark review.** Reviews new X and Reddit bookmarks, goes deeper on the useful ones, and presents a readable list with links. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
+  - *Technical:*
+    - Scripts do most of the work.
+    - The agent remembers which bookmarks it already showed on previous runs.
+- **Kitchen and groceries.** Orders groceries on Jewel, schedules delivery for when the owner will be home, and buys supplies for a chosen meal. [Source](https://www.reddit.com/r/hermesagent/comments/1y9rv84/) Others start with meal planning, or connect Mealie or Norish so recipes become cards the agent can use with Home Assistant. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
+  - *Technical:*
+    - Delivery scheduling uses calendar access to pick a time when the owner will be home.
+- **News and market notes.** A news curator searches for Hermes-related stories and messages only what looks newsworthy. [Source](https://www.reddit.com/r/hermesagent/comments/1yvvl7o/) Another setup posts a morning market recap to Discord, with the long version on an internal web page, and syncs family calendars between Apple and Google. [Source](https://www.reddit.com/r/hermesagent/comments/1y9rv84/)
+  - *Technical:*
+    - The curator was designed with GPT, and Qwen 3.8 retrieves and sifts the stories.
+    - The Discord setup runs models locally and also controls Home Assistant.
 - **Follow-ups on open threads.** The Afterthought plugin reviews a chat after it goes quiet and later checks on anything still open. [Source](https://www.reddit.com/r/hermesagent/comments/1yrw1kf/)
-  - *Technical:* Read-only plugin capped at three messages a day. Tested with Hindsight memory, and `/afterthought why` shows dropped ideas. Each run uses about 50K input tokens. [Repo](https://github.com/MrNutellaKeks/hermes-afterthought)
+  - *Technical:*
+    - Read-only plugin capped at three messages a day, with none at night.
+    - A script checks every 30 minutes with no model involved. The model wakes only after a chat has been quiet for 20 minutes, when a watched item is due, or for a daily look-ahead.
+    - Nothing runs in quiet hours, and runs stop at 12 a day. On one day it woke the model on 9 of 36 checks.
+    - Tested with Hindsight memory. `/afterthought why` shows dropped ideas.
+    - Each model run uses about 50K input tokens. [Repo](https://github.com/MrNutellaKeks/hermes-afterthought)
 - **Ready-made proactive assistant.** Project Ruby is an open-source Hermes profile that sends morning briefs, plans the day, and prepares meeting briefs. [Source](https://www.reddit.com/r/hermesagent/comments/1ysq0yn/)
-  - *Technical:* Supports Todoist, Apple Reminders, TickTick, and Hermes Kanban, and delivers over iMessage, Telegram, Discord, or Matrix. Works with local models through Ollama, LM Studio, or vLLM. Tested on Hermes 1.0.x. [Repo](https://github.com/AtlasOmnia/ruby-for-hermes)
+  - *Technical:*
+    - Runs in its own Hermes profile.
+    - Five interrupt levels run from Quiet, up to 4 texts on a weekday, to Max, up to 16.
+    - Daily messages include a morning brief, a midday check, and a wrap-up.
+    - Day plans use Todoist, Apple Reminders, TickTick, or Hermes Kanban. A Todoist date change is accepted with `go` and reversed with `undo` within 24 hours.
+    - Accepted plans can go on a separate Google calendar.
+    - Discord and Matrix carry full messages but are one-way for now, and encrypted Matrix rooms are unsupported.
+    - Notes can live in Obsidian or Markdown, Apple Notes, Notion, Evernote, or Google Keep. On a Mac it reads Calendar and Reminders without Almanac.
+    - "Not useful" quiets a topic for 14 days. It does not buy, book, pay, or reply.
+    - Starts in practice mode. Tested range is Hermes 1.0.x. Demo needs Python 3.11+.
+    - Mac gets the most use; Linux mail and live messages are untested; Windows is a practice preview. [Repo](https://github.com/AtlasOmnia/ruby-for-hermes)
+- **Family chat bots.** A separate instance gives a child a tutor bot and two companion bots. A small proxy wakes the gaming PC that runs the local model, then passes the chat through. [Source](https://www.reddit.com/r/hermesagent/comments/1yoj94b/)
+  - *Technical:*
+    - If the desktop is asleep, the proxy sends a Wake-on-LAN packet and holds the chat with a short waiting reply until the local model is ready.
 
 ## Money and paperwork
 
-- **Tax preparation.** Collects receipts through the year and helps prepare a tax return for review. [Source](https://www.reddit.com/r/hermesagent/comments/1yrt1px/)
-  - *Technical:* Email triage files receipts into a dedicated folder. Hermes then prepares the German return in SteuerGo, which imports much of the data from ELSTER, and waits for Telegram approval before submitting.
+- **Tax preparation.** Collects receipts through the year and helps prepare a tax return for review. [Source](https://www.reddit.com/r/hermesagent/comments/1yrt1px/) Another user laid out a tax-filing project with the agent and had it take over a nightly backup. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
+  - *Technical:*
+    - Email triage files receipts into a dedicated folder.
+    - Hermes then prepares the German return in SteuerGo, which imports much of the data from ELSTER, asks for anything it could not figure out, and waits for review before submitting.
+    - Relevant information is kept for the following year.
 - **Document archive.** Organizes bills, invoices, and receipts so they can be queried later, and reviews recurring subscriptions. [Source](https://www.reddit.com/r/hermesagent/comments/1yrt1px/)
-  - *Technical:* Keeps a one-line index per document with key facts and its location. Files are renamed with the date first and stored in receipt folders or Nextcloud. Rarely used documents are fetched on demand.
+  - *Technical:*
+    - Keeps a one-line index per document with key facts and its location.
+    - Incoming documents are renamed with the date first and stored in receipt folders or Nextcloud.
+    - Email attachments, website downloads, photos of paper copies, and on-demand fetches all update the same index. Rarely used documents, such as Amazon receipts, are fetched only when asked.
+    - Guardrails skip unknown links, never delete, ask when unsure, and keep ID documents out of reach.
+    - Subscription reviews only suggest a self-hosted replacement, reachable later over Tailscale or Cloudflare.
 - **Personal finance.** The Hermes Finance plugin parses PDF statements locally and reports spending, cash flow, and forecasts. [Source](https://www.reddit.com/r/hermesagent/comments/1y9g91d/)
-  - *Technical:* Connects accounts through SimpleFIN or Plaid and supports custom categories and multiple currencies. [Repo](https://github.com/apelabs-dev/hermes-finance)
+  - *Technical:*
+    - Connects accounts through SimpleFIN or Plaid and supports custom categories and multiple currencies.
+    - Reports cover monthly, yearly, or custom periods.
+    - Install from the Hermes catalog or with `hermes plugins install hermes-finance`. The plugin also needs the app checkout with Python 3.12 and `uv sync`.
+    - One user imported ActualBudget transaction rules with Hermes.
+    - A tester reported that multiple Capital One accounts under one login were not yet supported in the setup flow. [Repo](https://github.com/apelabs-dev/hermes-finance)
 - **Selling used items.** Turns a few photos into a marketplace listing and handles the buyer conversations. [Source](https://www.reddit.com/r/hermesagent/comments/1yrt1px/)
-  - *Technical:* Photos arrive over Telegram. Hermes looks up the original price, gets OLX credentials from Vaultwarden, creates the ad with a browser MCP, and waits for approval before posting.
+  - *Technical:*
+    - Photos arrive over Telegram. Hermes looks up the original price and gets OLX credentials from Vaultwarden.
+    - The ad is drafted with Microsoft's Playwright MCP (`@playwright/mcp`), connecting to an existing Chromium session over CDP with `--shared-browser-context`.
+    - The draft and price wait for Telegram approval before posting.
+- **Used-car search.** Builds a dashboard that compares listings by trim, model year, and mileage. [Source](https://www.reddit.com/r/hermesagent/comments/1y9rv84/) Another search watches Facebook Marketplace, builds a price model, and negotiates with sellers. [Source](https://www.reddit.com/r/hermesagent/comments/1y9rv84/)
+  - *Technical:*
+    - The comparison dashboard takes a make and model and compares hybrid versus gas versions, model years, and mileage depreciation.
+    - The Marketplace search built a price model for items such as a GTX 2060 12GB versus a GTX 2070 8GB, then negotiated until a deal could be finalized.
 - **Energy savings.** Watches for an energy provider's email about peak-usage sessions and signs up automatically. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
-  - *Technical:* Watches for Octopus Energy emails and hands the sign-up to browser automation.
+  - *Technical:*
+    - Watches for Octopus Energy emails and hands the sign-up to browser automation.
+    - One follow-up turns off nonessential devices through Home Assistant during the session.
+    - Another setup reads Octopus Agile pricing from Home Assistant through an Octopus Mini.
 - **Life admin.** Handles warranty claims, customer service emails, car records, and reminders to cancel subscriptions. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
-  - *Technical:* Customer service contact goes through email. Part of the always-on setup described under solo startup operations.
+  - *Technical:*
+    - Customer service contact goes through email.
+    - Part of the always-on setup described under solo startup operations.
 
 ## Business operations
 
 - **Solo startup operations.** Drafts email replies and flags scams, finds leads, reviews contracts, tracks deliverables, and creates invoices. Sending email is blocked. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
-  - *Technical:* Runs 24/7 on an old Linux desktop with cloud models, mainly Opus 5.5. Leads come from Hunter and LinkedIn over API or MCP. Hermes drives a real Chrome window and pings the owner to handle logins over VNC.
+  - *Technical:*
+    - Runs 24/7 on an old Linux desktop with a GTX 1060 and about 32 GB RAM.
+    - Models run in the cloud, mainly Opus 5.5, with GPT 6.1 Sol, Kimi, and DeepSeek as fallbacks.
+    - Leads come from Hunter and LinkedIn over API or MCP.
+    - Hermes drives a headed Chrome window over CDP and pings the owner to handle logins or captchas over VNC.
+    - Phone use is Telegram, including `/bg` for jobs that do not need a back-and-forth. Laptop use is the Hermes app over a VPN.
+    - Nightly backups go to Google Drive, and the setup has about 130 skills.
+- **Law-practice back office.** Five agents handle accounting, new matters, reporting and reminder emails, incoming invoices, travel, and shipping labels, after starting with business-card photos. The same setup redid a website with about 14,000 words and a new theme. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
+  - *Technical:*
+    - Agents message each other internally. Roles include a chief of staff, two content drafters, an accountant, and a forms and secretarial agent.
+    - Orchestrator work is Opus 5.5, with some cron jobs on Sonnet 5.5.
+    - Email drafting is Opus 5.5, scheduled reminders are Sonnet 5.5, and SQL checks are Haiku.
+    - Legal drafting and review uses Fable 5.2, and an opposing-counsel critic uses Chat Astra. The drafter and critic iterate until they agree or report that they cannot.
 - **Client management.** Creates a Drive folder and agenda for each new client, keeps the agenda in sync with a to-do dashboard, and briefs the owner before every meeting. [Source](https://www.reddit.com/r/hermesagent/comments/1yu17ut/)
-  - *Technical:* The dashboard's database is shared by Hermes and Claude through MCP. Google Drive holds the client folders and agendas.
+  - *Technical:*
+    - Winning a proposal creates the client in the dashboard. Hermes then creates a Drive folder and an empty agenda.
+    - Claude fills the project plan in the dashboard through MCP.
+    - Hermes pulls those to-dos into the agenda and, before each meeting, reports what changed, what was done, and what should be added.
 - **Lead generation.** Sends 10 leads each Friday with a suggested angle. Ratings on each batch update the skill. [Source](https://www.reddit.com/r/hermesagent/comments/1yu17ut/)
-  - *Technical:* Leads are based on an ideal customer profile and stored in the dashboard. Apollo is one of the connected tools.
+  - *Technical:*
+    - Leads are based on an ideal customer profile and stored in the dashboard.
+    - Apollo is one of the connected tools.
 - **Real estate brokerage.** A non-coder runs a team of bots for marketing, transaction coordination, and routine operations through a shared job queue. Bots stop for approval before sending outside messages, spending money, or deleting anything. [Source](https://www.reddit.com/r/hermesagent/comments/1yipw6u/)
-  - *Technical:* Each worker is an isolated Hermes profile on one Linux machine. A project manager profile assigns work from a shared SQLite job queue, and profiles share a filesystem for handoffs. Scripts and cheaper models do most of the work.
+  - *Technical:*
+    - Runs on an unused gaming laptop. Each worker is an isolated Hermes profile on one always-on Linux box.
+    - A custom task manager and queue, not the built-in Hermes Kanban, uses standardized intake cards. Jobs move through queued, claimed, running, waiting on the owner, and verified done.
+    - Profiles share a SQLite job queue, a filesystem for handoffs, and one memory and brand registry. Core skills and MCPs live in a shared layer.
+    - Fast models handle routing and triage. GLM 5.3 flash is the highest-usage model.
+    - Deal Bot scores 300k+ properties from public county parcel and GIS data after scripts pre-filter lot size, zoning, and ADU eligibility, then checks saved MLS searches. The shortlist goes to a Google Sheet with parcel-viewer and Maps links.
+    - Four inboxes feed one command center over OAuth. Outreach is drafted for Brevo. Website leads arrive through PlugForms.
+    - An AI receptionist screens the lead line. The owner talks to the queue from Slack.
+    - A watchdog catches a stalled browser so other workers keep moving.
 - **Car wash operations.** A dedicated agent tracks inventory, sales, wash counts, and system health. [Source](https://www.reddit.com/r/hermesagent/comments/1yrcz4x/)
-  - *Technical:* One of eight Hermes profiles in the specialist team setup. Each profile can use its own model.
+  - *Technical:*
+    - One of eight Hermes profiles in the specialist team setup. Each profile can use its own model, including a Codex subscription, DeepSeek, or Qwen.
+    - The eight agents run on a Mac Studio.
+    - Keeping the front agent on subagents keeps replies fast.
 - **Monthly profit and loss.** A scheduled workflow produces the monthly P&L for a small business. [Source](https://www.reddit.com/r/hermesagent/comments/1yp2wr6/)
-  - *Technical:* Built from a few scripts, one skill, a schedule, and rules for when the agent must stop and ask.
+  - *Technical:*
+    - Built from a few scripts, one skill, a schedule, and rules for when the agent must stop and ask.
+    - The same planning pattern as the subreddit moderator setup.
+- **Office reports.** Drops raw files in a folder and later finds the finished report in another folder. The same setup also automates reporting for an in-laws' small business. [Source](https://www.reddit.com/r/hermesagent/comments/1y9rv84/)
+  - *Technical:*
+    - The job is a folder watch: raw files go in one folder, and the finished report appears in another.
 - **Client hosting.** Maps client deployments, verifies backups, migrates servers, and provisions new clients from an env file. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
-  - *Technical:* Takes snapshots before changes. Nightly cron jobs check Backblaze B2 backups and report failures on Telegram.
-- **Job search.** A weekday email checks the inbox for updates on applications and lists new matching roles with any gaps. [Source](https://www.reddit.com/r/hermesagent/comments/1yug0zj/)
-  - *Technical:* Started as a skill that pulled application details from a custom memory system, then was automated into a daily email.
+  - *Technical:*
+    - Takes snapshots before changes.
+    - Verified Backblaze B2 backups, migrated one client off another droplet, and added nightly cron jobs that report a failed backup on Telegram.
+    - New clients can be provisioned from an env file.
+- **Job search.** A weekday email checks the inbox for updates on applications and lists new matching roles with any gaps. [Source](https://www.reddit.com/r/hermesagent/comments/1yug0zj/) A mock-interview tool uses speech to rehearse against a job description and then grades the answers. [Source](https://www.reddit.com/r/hermesagent/comments/1yug0zj/)
+  - *Technical:*
+    - Started as a skill that pulled application details from a custom memory system, then was automated into a weekday morning email.
+    - The skill can find up to 5 well-suited roles and 1 stretch role.
+    - Emails are drafted and sent only with explicit permission.
+- **Website sales calls.** An agent calls business owners, describes a preview site already built for them, and sends the preview link during the call. [Source](https://www.reddit.com/r/hermesagent/comments/1yop22g/)
+  - *Technical:*
+    - Voice, calls, messages, and email go through Retell.
+    - The agent walks the owner through the preview if they are interested.
 
 ## Content and marketing
 
 - **Social media management.** Edits reels from real footage, writes captions, keeps a content calendar, and schedules approved posts for small businesses. [Source](https://www.reddit.com/r/hermesagent/comments/1yvim2o/)
-  - *Technical:* Controlled over WhatsApp. Schedules posts through Meta Business Suite and LinkedIn in a real browser, and checks whether a post exists after a dropped connection.
-- **Blog pipeline.** Checks an idea for keywords and overlap with existing pages, drafts in Google Docs, revises from comments, publishes after approval, and schedules promotional posts. [Source](https://www.reddit.com/r/hermesagent/comments/1yu17ut/)
-  - *Technical:* Ideas come in over Telegram, drafts live in Google Drive, and Buffer schedules the X and Substack posts.
+  - *Technical:*
+    - Controlled over WhatsApp. Schedules Facebook, LinkedIn, and some Instagram accounts in a real browser, and checks whether a post exists after a dropped connection.
+    - Instagram's web uploader has no music library, so a trending song still means a phone upload about 15 minutes before, with the video, cover, caption, and song name.
+    - One TikTok upload stayed at 0 views; unaudited TikTok posting apps can only post privately. Instagram carousels over 10 slides also still go out from a phone.
+    - Some shops publish through official APIs or services such as Kadenzo, SocialBu, or Marky.
+    - One Reddit and LinkedIn setup approves each text, logs every post, and has a second model score drafts for how machine-written they sound before approval.
+- **Blog pipeline.** Checks an idea for keywords and overlap with existing pages, drafts in Google Docs, revises from comments, publishes after approval, and schedules promotional posts. [Source](https://www.reddit.com/r/hermesagent/comments/1yu17ut/) Another user publishes a finished post, feature image, and SEO metadata from one prompt. [Source](https://www.reddit.com/r/hermesagent/comments/1yvvl7o/)
+  - *Technical:*
+    - Ideas come in over Telegram. Hermes checks keywords and cannibalization on the owner's own site, writes a first draft in Drive, revises from comments, and publishes after approval.
+    - Buffer schedules the X and Substack posts.
+    - The one-prompt setup took about 3 minutes and about 20 tool calls.
 - **Content production.** Researches topics, fact-checks scripts, and reports on performance. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
-  - *Technical:* Reports go to a custom app Hermes built. The same setup also maintains PostHog dashboards and Jira sprints.
+  - *Technical:*
+    - Reports go to a custom app Hermes built.
+    - The same setup also maintains PostHog dashboards, Jira sprints, and a Sunday weekly review that adds items to Todoist.
 - **Community moderation.** r/hermesagent's own moderator bot applies flair, reviews the mod queue, and posts summaries and digests. [Source](https://www.reddit.com/r/hermesagent/comments/1yp2wr6/)
-  - *Technical:* An isolated profile with its own credentials runs 21 scheduled jobs. The model writes a proposal file and a script applies it. A second model family checks flair, and each run has action caps and a pause file.
+  - *Technical:*
+    - The mod profile runs on a Mac Studio, isolated with its own credentials, and can be controlled from a phone.
+    - It runs 21 scheduled jobs: flair sweeps 4 times a day, an hourly queue with a cap, a twice-daily digest of items that need a human, plus summaries, weekly roundups, and posting jobs.
+    - Flair is a script plus two models with no tools. A script fetches posts newer than the last run. gpt-6-luna returns one flair from a fixed list, or KEEP. Gemini Flash classifies the same post independently and is not shown the first model's answer.
+    - A script applies the result only for IDs fetched in that run, only live flair templates, never the operator's posts or mod-only flairs, with a cap and a readback. If either model is down, nothing changes.
+    - Overrules are written into the skill as dated rulings. Shadow mode found that 71% of escalations were APPROVE proposals on posts that needed no action.
+    - A pause file stops live jobs if collection fails. Flair sweeps started July 6.
+    - Running cost fell from about $5, then $3, to about 10 cents a day after the rules were refined.
+    - Jobs pin their own model. Flairs moved from qwen3.7-plus to gpt-6-luna in October.
 - **LinkedIn group management.** Adds judgment to an existing n8n workflow for running a sales community. [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/)
-  - *Technical:* LinkedIn has no API for group management, so Hermes sits inside the existing n8n workflow.
+  - *Technical:*
+    - LinkedIn has no API for group management, so Hermes sits inside the existing n8n workflow.
 
 ## Software development
 
 - **Feature delivery.** Works through a GitHub epic, opens stacked PRs, has a second model review them, and fixes the feedback before a human merges. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
-  - *Technical:* The same setup runs end-to-end tests, load tests, security audits, and SEO scans. It has about 130 skills that are updated after corrections.
+  - *Technical:*
+    - The same setup runs end-to-end tests, load tests, a security audit, and a full SEO scan, and tracks down a long-running memory leak in a test suite.
+    - It spins up virtual machines on the host when a build needs them.
+    - It has about 130 skills that are updated after corrections.
 - **Maintenance sweeps.** A coordinator found 48 issues across four repositories and split them among nine workstreams that implement, test, and open PRs. [Source](https://www.reddit.com/r/hermesagent/comments/1yph9wn/)
-  - *Technical:* Uses Conduit's Bot Mode. A persistent coordinator manages long-running workstreams, each with its own session, context, and subagents.
+  - *Technical:*
+    - Uses Conduit's Bot Mode.
+    - A persistent coordinator manages long-running workstreams, each with its own session, context, and subagents.
+    - The sweep excluded two issues already being handled by outside contributors and reused previous workstreams that already had the implementation context.
 - **Delegating to coding agents.** Calls Antigravity CLI as a subagent for long coding jobs. [Source](https://www.reddit.com/r/hermesagent/comments/1yr0ilu/) Another setup has a Hermes coder manager launch OpenCode inside a Docker container. [Source](https://www.reddit.com/r/hermesagent/comments/1yotatd/)
-  - *Technical:* Antigravity is connected with the official Hermes skill and uses a Google plan's quota. The OpenCode setup mounts repositories into the container and uses a separate Hermes orchestrator for planning and Git.
+  - *Technical:*
+    - Antigravity is connected with the official Hermes skill and uses a Google plan's quota.
+    - One 3D web model took about an hour, about $3 of Gemini Neon API tokens, and about 10% of a Gemini Pro 5-hour and weekly quota.
+    - The OpenCode setup mounts repositories into the container. A separate Hermes orchestrator handles planning and Git.
+    - The poster is considering a native coding profile with a minimal toolset, progressive skill loading, and optional review agents.
+    - A community experiment cited in that thread said default Hermes took 29.7 minutes on one coding test, and 12 minutes after unused tools and skills were disabled, versus 12.1 minutes for OpenCode.
+- **Coding profiles.** Some people code in Hermes with a lean profile, Oh My Hermes, or a supervisor that hands work to Claude Code, Codex, or Herdr on other machines. [Source](https://www.reddit.com/r/hermesagent/comments/1yotatd/)
+  - *Technical:*
+    - One coding profile keeps no memory, drops unused tools, and uses a dedicated skill set plus an advanced-delegation plugin with high, mid, and low models.
+    - Project rules live at the repository level.
+    - Another setup uses Qwen 27B to implement and 35B to plan and review.
+    - Oh My Hermes sessions have run more than 16 hours. [Repo](https://github.com/rlaope/oh-my-hermes)
+    - A supervisor connected to Herdr leaves browser and GCP authentication to Herdr.
+- **Kanban coding.** A large project is broken into Kanban cards that Hermes works through, including dependency chains and model swaps. [Source](https://www.reddit.com/r/hermesagent/comments/1yotatd/) Another queue runs one card at a time, with Opus splitting work and Qwen executing it. [Source](https://www.reddit.com/r/hermesagent/comments/1yug0zj/)
+  - *Technical:*
+    - One setup asks a stronger model to break a project into Kanban prompt chunks, then drags a card into ready.
+    - Another never opens the board graphically: a prompt creates the cards, dependency chains, and model swaps, with Qwen 27B implementing and 35B planning and reviewing.
+    - A third setup runs one card at a time. Opus 5.5 builds the queue, Qwen3.8 27B Q8_XL runs it at 190K context, and at most two sessions run in parallel, the second usually for vision.
+    - Opus often splits a project into about 20 cards. A new data point can rerun the chain. Tensor split mode cleared a three-month backlog.
 - **Internal tools.** Builds dashboards and small apps, such as a menu bar tracker for AI spending. [Source](https://www.reddit.com/r/hermesagent/comments/1yoj94b/)
-  - *Technical:* Hermes built, tested, and reviewed the menu bar app, which tracks monthly Anthropic and OpenAI spending.
+  - *Technical:*
+    - Hermes built, tested, and reviewed the menu bar app, which tracks monthly Anthropic and OpenAI spending.
 - **Research-driven app building.** Reviewed studies on addiction before starting work on a free iOS app. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
+  - *Technical:*
+    - The research phase covered scientific and medical studies across addiction types.
+    - The app was still in the building phase when posted.
 - **Always-on engineering team.** About 25 profiles cover development, QA, devops, project management, and admin on one VM, coordinated through Kanban and Discord. [Source](https://www.reddit.com/r/hermesagent/comments/1yupirm/)
-  - *Technical:* The hermes-hive-ops kit adds shared profile rules, a job that unsticks Kanban cards, quota-based pausing, and secrets sealed with systemd-creds. [Repo](https://github.com/rohitxsh/hermes-hive-ops)
+  - *Technical:*
+    - The hermes-hive-ops kit is MIT licensed and tested on Hermes v1.1.0. [Repo](https://github.com/rohitxsh/hermes-hive-ops)
+    - The ops-core plugin writes shared rules into every profile's SOUL.
+    - A Kanban doctor unsticks cards nobody is waiting on, and an attention job wakes a parked card when its PR is approved, its checks finish, or its coding run ends.
+    - Quota handling gates scheduled work, Claude Code, and Codex, pauses and resumes jobs, moves profiles off a nearly used-up subscription, and can fall back to a paid API.
+    - About 30 Hermes patches can be re-run and have a `--check`.
+    - Maintenance includes a daily self-check, backups, workspace cleanup, idle-only restarts, secrets sealed with systemd-creds, and an installer that backs up what it changes.
+    - An admin profile is the parent the other agents contact when they hit a problem.
 - **Project status view.** The Pilotage plugin shows what shipped, what is running, and what is waiting on a decision. [Source](https://www.reddit.com/r/hermesagent/comments/1yv72we/)
-  - *Technical:* Reads Kanban and native projects live inside the Hermes Webapp. Configured in `pilotage.yaml` and installed with `hermes plugins install Zacaria/hermes-pilotage`. [Repo](https://github.com/Zacaria/hermes-pilotage)
+  - *Technical:*
+    - Reads Kanban and native projects live inside the Hermes Webapp.
+    - Cards waiting on the owner come up one at a time and can be answered on the page.
+    - A missing number source shows "not measured" instead of 0.
+    - Setup-specific options live in `pilotage.yaml` and are off by default. The interface is English by default.
+    - Install with `hermes plugins install Zacaria/hermes-pilotage`. [Repo](https://github.com/Zacaria/hermes-pilotage)
+- **Work surfaces.** A plugin called Surfaces turns GitHub mentions, Signal, and Discord into ways to assign Hermes work, not only chat. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
+  - *Technical:*
+    - Each surface has an ingress such as a webhook or poller, an egress such as an MCP action or a reply, and a presence such as a GitHub user or phone number.
+    - The plugin uses the A2A protocol and asks for clarity when it cannot route a request.
+- **Session overview.** Overseer is a small Linux window that lists running coding sessions and brings the waiting one to the front. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
+  - *Technical:*
+    - Tracks Hermes, Claude Code, Codex, OpenCode, and Antigravity, including which session is working, which is waiting, and how long each has been idle.
+    - Wayland support needed a small GNOME extension.
+    - Built with Hermes on Claude Opus 5.5 and some Claude Code. Python and GTK, MIT. [Repo](https://github.com/AIverflow/overseer)
 
 ## Homelab and security
 
 - **Homelab inventory.** Documents hypervisors, containers, NAS devices, and smart home gear, reusing and building n8n workflows for access. [Source](https://www.reddit.com/r/hermesagent/comments/1yqmxrf/)
-  - *Technical:* SSH and API credentials stay inside n8n, which runs in Docker on a separate host. The model is Inkling 2 Mini on oMLX on a Mac mini.
-- **Monitoring and repairs.** Runs a k3s cluster on Proxmox, fixes a camera recorder, and sets up backups. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/) Others watch backup status and storage and send Telegram alerts. [Source](https://www.reddit.com/r/hermesagent/comments/1yoj94b/)
-  - *Technical:* The first setup also keeps a password manager updated and runs Git backups. The second runs on Proxmox and watches secondary and OneDrive offsite storage.
+  - *Technical:*
+    - SSH and API credentials stay inside n8n, which runs in Docker on a separate host.
+    - The model is Inkling 2 Mini on oMLX on a dedicated M5 Pro Mac mini with 48 GB RAM.
+    - Hermes reused existing n8n workflows and built new ones, and finished over 80% of the wanted inventory in a few hours after earlier tools produced only 5 or 6 records in 3 to 4 weeks.
+    - One commenter keeps a searchable SQLite store of environment facts beside a short `memory.md`.
+    - Another local setup pins only the first 32K of a 130K KV cache in VRAM and streams the rest from RAM.
+- **Monitoring and repairs.** Runs a k3s cluster on Proxmox, fixes a camera recorder, and sets up backups. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/) Others watch backup status and storage and send Telegram alerts. [Source](https://www.reddit.com/r/hermesagent/comments/1yoj94b/) A Raspberry Pi setup checks homelab health and triages Pi-hole DNS logs. [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/)
+  - *Technical:*
+    - The first setup also keeps a password manager updated, runs Git backups, and specs the next node.
+    - The second runs on Proxmox and watches secondary and OneDrive offsite storage.
+    - The Pi setup moved Hermes onto a 24/7 Raspberry Pi 4B on v1.1.0, with specialist profiles `homelab-sentinel` and `net-monitor`.
+    - It uses read-only Pi-hole v6 DNS triage, `precheck_noop.sh`, fail-closed `PAUSE_*` flags, and a script-owned JSONL ledger so an unchanged state skips the model.
+    - Gemini 3.5 Flash Lite runs as a systemd user service, with a WhatsApp bridge and an SSH-tunneled Webapp.
+- **Homelab IT team.** Six named agents share knowledge, a project system, and monitoring, and have migrated task tracking, moved a Plex library, and set SSH approval rules. [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/)
+  - *Technical:*
+    - The team is Cora (coordination), Otto (operations), Archie (AI operations), Reese (research), Jax (experimentation), and Wendy (general assistant on a separate Mac).
+    - Most inference runs locally through vLLM on an RTX 5090, with an M5 Pro Mac on oMLX and cloud models for harder jobs.
+    - Supporting tools include an AI-Ops dashboard for throughput, KV cache, token and electricity cost, an infrastructure inventory, a risk scanner, Redmine, Wiki.js, and Uptime Kuma.
+    - A KDE Plasma widget switches the workstation between gaming and inference.
+    - A sentinel also clears caches, stale worktrees, and build files when a Proxmox host runs low on space. [Source](https://www.reddit.com/r/hermesagent/comments/1yvvl7o/)
 - **Dependency map.** Records traffic, services, and sensor data over time to trace outages and simulate failures. [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/)
-  - *Technical:* A custom time-based relational database with a web UI. Steady traffic between pods marks a strong dependency. Hermes runs in a VM with Mnemosyne memory.
+  - *Technical:*
+    - A custom time-based relational database with a web UI, called an atlas.
+    - It monitors traffic, switch ports, Wi-Fi clients, Kubernetes manifests, deployments, backups, temperatures, sensors, UPS stats, internet traffic, storage, and hardware.
+    - Steady traffic between pods marks a strong dependency. A slider can go back through history.
+    - Hermes runs in a VM with Mnemosyne memory.
+    - The same week the setup put Authentik in front of Cloudflare access and hardened Vaultwarden.
 - **Daily security audit.** Looks for new devices, pending updates, and unknown SSH connections, then ranks the findings. [Source](https://www.reddit.com/r/hermesagent/comments/1ypgzz5/)
-  - *Technical:* Scans the network and checks Proxmox servers and containers for updates. A similar setup in the same thread connects CrowdSec, Wazuh, Grafana, and Scanopy over MCP.
+  - *Technical:*
+    - Scans the network and checks Proxmox servers and containers for updates. One such audit now uses Mistral 5 flash, after Mistral 4 large.
+    - A similar setup connects CrowdSec, Wazuh, Grafana, and Scanopy over MCP, reports daily, and runs locally on an Unsloth 3-bit Qwen4 quant with read-only access.
+    - Another dashboard, ARGUS, collects router, firewall, DNS, and Tailscale data behind its own MCP. [Repo](https://github.com/theorangedynamo/argus)
 - **Vulnerability triage.** Checks whether each new advisory affects the version and features actually in use, patches critical internet-facing issues, and queues the rest for approval. [Source](https://www.reddit.com/r/hermesagent/comments/1ypgzz5/)
-  - *Technical:* OpenCVE, GitHub Security Advisories, and Diun post into Matrix. Automatic patching applies to internet-facing issues rated 9+, on the KEV list, with a public exploit, or with EPSS over 50%.
+  - *Technical:*
+    - OpenCVE, GitHub Security Advisories, and Diun post into Matrix.
+    - Automatic patching applies to internet-facing issues rated 9+, on the KEV list, with a public exploit, or with EPSS over 50%. A failed fix phones the owner.
+    - Lower issues wait for approval, and internal-only items land in a Monday digest.
+    - Triage runs are read-only, and a separate run does the fixing.
+    - Wazuh investigates alerts read-only, and honeypot hits on the reverse proxy are blocked at the firewall.
 - **Readable firewall logs.** Summarizes OPNsense logs weekly in plain language with severity ratings. [Source](https://www.reddit.com/r/hermesagent/comments/1ypgzz5/)
-  - *Technical:* A custom triage tool reads the logs once a week and classifies findings as high, medium, or low.
+  - *Technical:*
+    - A custom triage tool reads the logs once a week and classifies findings as high, medium, or low.
+    - One setup sends the weekly summary to Telegram.
 - **Single sign-on setup.** Configured Authentik across a stack of self-hosted services. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
-  - *Technical:* Covers the *arr apps, Immich, and paperless-ngx, with a customized landing page.
+  - *Technical:*
+    - Covers the *arr apps, Immich, and paperless-ngx, with a customized landing page.
+- **Homelab status art.** A live wallpaper shows each container as a planet, with network traffic drawn as fireballs from the sun. [Source](https://www.reddit.com/r/hermesagent/comments/1yoj94b/)
+  - *Technical:*
+    - Each planet carries the logo of the service it represents, and the sun fires a fireball toward it when network traffic is moving.
+    - Hermes is drawn patrolling in a Star Destroyer. It is set as the PC background.
 
 ## Home and devices
 
 - **Whole-home voice assistant.** Connects smart speakers and vintage phones to one agent, with per-person memory, shared lists, recipes, transit times, and a gym tracker. [Source](https://www.reddit.com/r/hermesagent/comments/1ypxet3/)
-  - *Technical:* Phones connect through Asterisk. Parakeet handles speech recognition and Piper handles synthesis, with a local Qwen4 model. A plugin keeps the KV cache warm for voice and text. [Repo](https://github.com/JesseCake/hermes_supernova_intercom)
-- **Smart home control.** Runs heating, air conditioning, lights, the TV, and cameras from a PC, phone, or watch. [Source](https://www.reddit.com/r/hermesagent/comments/1yrt1px/)
-  - *Technical:* Over 70 tools. Runs on a local Qwen4 9B, with a cloud DeepSeek model for coding during setup.
+  - *Technical:*
+    - Speakers and Asterisk phones connect to a Hermes agent called voice.
+    - Qwen4 2-bit from Unsloth runs on a BC250. Hermes runs on a Jetson. Speech recognition is local Parakeet, and synthesis is Piper.
+    - Two llama-server slots keep desktop, web, and IM separate from voice, because subagents had been wiping the KV cache. The llama-cache plugin holds the hot cache so first response is about 1 second.
+    - A post-conversation subagent harvests facts into a vector store, and voice identification keeps per-person memories.
+    - Plugins cover call-back reminders, Melbourne public transport, recipes, named lists, and a gym tracker, and are mostly person-aware.
+    - [Intercom](https://github.com/JesseCake/hermes_supernova_intercom), [cache](https://github.com/JesseCake/hermes_llama_cache), [memory](https://github.com/JesseCake/hermes_supernova_memory).
+- **Smart home control.** Runs heating, air conditioning, lights, the TV, and cameras from a PC, phone, or watch. [Source](https://www.reddit.com/r/hermesagent/comments/1yrt1px/) Others give Hermes a Home Assistant long-lived token and have it fix devices and automations. [Source](https://www.reddit.com/r/hermesagent/comments/1y9rv84/)
+  - *Technical:*
+    - Over 70 tools. Runs on a local Qwen4 9B, with a cloud DeepSeek 4.1 model for coding during setup.
+    - Voice at the desk uses a webcam with a speaker, and around the house it uses a Galaxy Watch.
 - **Spare Android phone.** An old phone on USB lets Hermes use mobile apps, receive verification texts, make calls, and buzz in deliveries. [Source](https://www.reddit.com/r/hermesagent/comments/1yop22g/)
-  - *Technical:* Uses Android debugging to see and control the screen, now over Wi-Fi. A $30 yearly SIM provides calls and SMS, and a separate agent is dedicated to the phone.
+  - *Technical:*
+    - An old OnePlus is connected to the homelab. Android debugging lets Hermes see and control the screen, over USB or Wi-Fi.
+    - A $30 yearly Red Pocket SIM provides calls, SMS, and about 200 MB of data a month. A separate agent is dedicated to the phone.
+    - The phone is on the building phone list so it can buzz in a delivery.
+    - Commenters said Twilio cannot receive most verification short codes.
+    - RemoteTail controls an Android phone over Tailscale: a foreground service, an authenticated TCP socket on the tailnet, and shell as uid 2000 for APKs, UI taps, and screenshots. [Repo](https://github.com/canh0chua/remotetail)
+    - Another setup bridges Google Messages, Facebook, Instagram, and iMessage into one inbox and blocks sends until approval.
 - **Dedicated Windows PC.** An MCP server gives Hermes desktop control of a separate Windows machine. [Source](https://www.reddit.com/r/hermesagent/comments/1yoklbf/)
-  - *Technical:* Windows Skydive uses Microsoft's HCU for accessibility controls, screenshots, mouse, and keyboard. Connects over localhost, LAN, or a VPN. [Repo](https://github.com/DollarAkshay/Windows-Skydive)
+  - *Technical:*
+    - Windows Skydive uses Microsoft's HCU for accessibility controls, screenshots, mouse, and keyboard.
+    - It ships as a portable executable and a SKILL.md, and auto-generates the Hermes MCP config.
+    - A non-admin Windows account is recommended. No GPU is required.
+    - v0.2.0 connects over localhost, LAN, a VPN such as Tailscale, WireGuard, or ZeroTier, or a custom address. [Repo](https://github.com/DollarAkshay/Windows-Skydive)
 - **Car assistant.** An agent for an older Tesla handles navigation, media, and service reminders. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
-  - *Technical:* A custom Android assistant app routes wake words to each agent and runs simple phone commands without calling the model.
+  - *Technical:*
+    - The Model S has no built-in Grok. The agent controls multi-stop navigation and media, and flagged a tire rotation due under the shop warranty.
+    - A custom Android assistant app routes custom wake words to each agent and runs simple phone commands such as a timer without calling the model.
+    - A GPU task scheduler pauses workloads while the computer is in use, and can hold a WhisperX diarization job so Chatterbox can speak.
+    - A separate comment built an interactive 3D view of a car from the car's own app. [Source](https://www.reddit.com/r/hermesagent/comments/1yop22g/)
 - **3D printing.** Finds models, sends them to the printer, and checks on prints. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
+  - *Technical:*
+    - One comment describes a pipeline that searches Printables, works in Blender and a slicer, and sends the job to the printer.
+    - Another setup has a Hermes 3D printing harness and later added Claude 3D Builds. [Source](https://www.reddit.com/r/hermesagent/comments/1yug0zj/)
 - **Device repair.** Revived a 2012 Kindle with KOReader and documented the process. [Source](https://www.reddit.com/r/hermesagent/comments/1yudpgv/)
-  - *Technical:* Ran locally on a DGX Spark with the Kindle attached to a Mac. Hermes backed up the device, verified hashes, and installed KOReader alongside the stock firmware.
+  - *Technical:*
+    - Ran locally on a DGX Spark with the Kindle attached to a Mac. NemoChonk took 110 GB on that machine and ran at about 50 tokens per second.
+    - Hermes identified a Paperwhite Wi-Fi 5th-gen unit (model EY21, firmware 5.6.1.1), backed up the mounted volume, and compared paths, sizes, and SHA-256 hashes before changing anything.
+    - It chose KOReader alongside the stock firmware, inspected downloads before running them, and verified installed files by hash.
+    - Of 1,262 ebook files, PDFs were too large, so it transferred 204 unique EPUBs after hashing and dropped 76 exact duplicates.
+    - The original thread is on [r/LocalLLaMA](https://www.reddit.com/r/LocalLLaMA/comments/1yud69y/).
 - **Status display.** Reworked the firmware of a $5 clock to show weather, machine stats, cron progress, and the agent's status. [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/)
-  - *Technical:* A 240×240 IoT clock paired with Hermes on a headless Ubuntu laptop, using DeepSeek.
+  - *Technical:*
+    - A 240×240 IoT clock paired with Hermes on a headless Ubuntu laptop with the lid closed.
+    - An avatar named Koko shows Hermes's status. The model was DeepSeek.
+- **TV remote.** A web remote that a phone opens by scanning a QR code. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
+  - *Technical:*
+    - Hermes created the remote as a web page opened from a QR code.
 - **Desk robot.** A StackChan robot provides a voice interface to the same agent used in chat. [Source](https://www.reddit.com/r/hermesagent/comments/1yt97pv/)
-  - *Technical:* Adapted firmware connects to a voice server on a NAS, which does speech recognition and speaker identification before passing text to Hermes. [Repo](https://github.com/YW-Rainbow/stackchan-hermes-ko)
+  - *Technical:*
+    - Adapted official firmware talks to a voice server on a NAS, which talks to Hermes.
+    - Korean speech recognition and speaker identification run on the NAS without a GPU. A hosted model can still receive the transcript, and a TTS provider receives the text to read aloud.
+    - Revision 18 brought voice interruption back after RAM use was reduced. The robot handles echo cancellation, and the server can stop playback before transcription finishes.
+    - A count from one to ten in Korean stopped playback, but one transcript started at four, so the project now checks both whether playback stopped and how much of the first word survived.
+    - Windows backup and update scripts were tested with a simulated device under PowerShell 7 on Linux. [Repo](https://github.com/YW-Rainbow/stackchan-hermes-ko)
+- **Windows install on a small drive.** Fitted a Windows ISO larger than 8 GB onto an 8 GB flash drive on a second computer. [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/)
+  - *Technical:*
+    - Local Qwen on a GMK Evo X2 reached the second computer over SSH and Tailscale.
 
 ## Media and creative work
 
 - **Photo and music cleanup.** Inventoried 10,000 photos and videos, moved camera photos into Immich, retagged 4,400 tracks, and set up verified backups. [Source](https://www.reddit.com/r/hermesagent/comments/1ya0aug/)
-  - *Technical:* Hermes wrote Python scripts that read EXIF metadata and fingerprint audio. It used shell, Docker, and SSH access, and verified backups with checksums. Ran on DeepSeek V4.1 Flash.
+  - *Technical:*
+    - Hermes wrote scripts that inventory files, read EXIF with exiftool at about 80 files a second, and fingerprint audio.
+    - 15% of the photo archive was screenshots, game textures, and album art. About 4,700 camera assets went into self-hosted Immich, with dates from 2004 to 2019. Undated files were flagged.
+    - Music work rewrote tags, embedded covers and lyrics, and fixed 415 filenames mangled by an old encoding bug.
+    - A stalled import was traced to TCP window collapse from packet loss on 2.4 GHz Wi-Fi; congestion control was switched, the transfer moved off the VPN path, and the job resumed.
+    - Backups were verified by restoring a random asset and comparing checksums. Incremental backups went to a second machine.
+    - Ran on DeepSeek V4.1 Flash for under $2 and about 24 hours across three days, and created about 30 skills.
+    - The published playbook never deletes the source, logs every move, and aborts a partial import.
+    - A later comment moved about 54,000 photos and videos (587 GB) into Immich and found EXIF dates that matched the last file rewrite rather than the capture date. Immich flagged 1,562 duplicate groups; of 1,590 hashed candidates, only 62 were byte-identical.
 - **File tidying.** A weekly job sorts the downloads folder on a small model. [Source](https://www.reddit.com/r/hermesagent/comments/1yq46vl/)
-  - *Technical:* Claude Haiku and Sonnet produced the same result, and Haiku was faster and cheaper.
+  - *Technical:*
+    - Claude Haiku and Sonnet produced the same result, and Haiku was faster and cheaper.
+    - A commenter said `hermes cron create --no-agent` can run a script with no model, and that model-backed crons should skip a run when a script or a diff shows nothing changed.
 - **3D animation.** One conversation coordinates animator, modeler, and critic subagents working in Blender, while a Python script manages shot ownership and checks. [Source](https://www.reddit.com/r/hermesagent/comments/1yva32l/)
-  - *Technical:* Each animator gets its own `delegate_task` call and writes one Python file per shot for Blender. Shared files are frozen with SHA-1 hashes, and critics return JSON scores. [Skill](https://github.com/remi-kailli/blender-procedural-animation-skill)
+  - *Technical:*
+    - Hermes Desktop 1.0.0 on Windows 11, Claude Opus 5.6 for the lead and subagents, 32 GB RAM, RTX 3070, Blender 5.3 driven by Python.
+    - Delegation is flat. A Python orchestrator of about 1,000 lines, with no LLM, reads a shot manifest and writes a shared contract plus one sheet per agent.
+    - Each animator gets its own `delegate_task` call, with at most 8 images, and writes one Python file per shot. Shared files are frozen with SHA-1 hashes.
+    - Automatic checks cover collisions, rhythm, arms, and mouths. A critic is always a new subagent and returns JSON with 7 grades, 7 yes-or-no questions, and at most 3 corrections. One "no" lowers the matching grade below the pass mark.
+    - Loops are capped at 3 passes. `steer` updates a running agent; `continue` sends corrections to a finished agent that was refused.
+    - Blender queue: 1 GPU render, 4 CPU jobs, and from the third job a start needs 6 GB free RAM and 40 seconds since the previous start. Collision checks on the CPU were the bottleneck.
+    - Episode 1 had 27 shots, 1,601 frames, 5 animators, 21 subagents, and about 2,500 tool calls. [Skill](https://github.com/remi-kailli/blender-procedural-animation-skill)
 - **Image editing.** A skill splits a flat poster into editable layers for recoloring, headline changes, and export. [Source](https://www.reddit.com/r/hermesagent/comments/1yu1tua/)
-  - *Technical:* Uses the `sn-image-to-layers` skill with a separate image model set under `image_gen.openai.model`. Exports PNG and SVG. [Repo](https://github.com/OpenSenseNova/SenseNova-Skills)
+  - *Technical:*
+    - Uses the `sn-image-to-layers` skill.
+    - The reported run paired gpt-6.2-sol on the Responses API with gpt-image-2.5-sunburst on the Images API, with two separate keys.
+    - The model transport was `codex_responses` with `reasoning_effort: high`. The image model sits under `image_gen.openai.model`.
+    - Chat Completions or `reasoning_effort: none` returned 400 during tool-calling tests.
+    - Setup is `host.py doctor` and `host.py setup`, requiring Python 3.10+ and Node.js 22+.
+    - The run produced 17 layers and 1189×1600 PNG and SVG exports. [Repo](https://github.com/OpenSenseNova/SenseNova-Skills)
 - **Drum charts.** Turns a song into a DTXMania chart, a drumless backing track, and MIDI, then verifies the exports match. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
-  - *Technical:* The SongToDTX tool maps tempo bar by bar and uses MVSEP for stem separation. [Repo](https://github.com/Jugulator1138/DTX_Song_Creator)
+  - *Technical:*
+    - The SongToDTX tool maps tempo bar by bar, because the song moves between about 118 and 126 BPM.
+    - Hermes checked 2,937 hits; the MIDI and DTX agreed within 0.42 ms.
+    - A clean Windows install was used to fix a setup that assumed one DTXMania folder layout.
+    - Stem separation uses MVSEP, and the two separation models fit its free-tier limits. [Repo](https://github.com/Jugulator1138/DTX_Song_Creator)
 - **Music server.** Set up a Navidrome server from a Telegram chat on the way home from a concert. [Source](https://www.reddit.com/r/hermesagent/comments/1y9rv84/)
-  - *Technical:* Playback is through the Amperfy app.
+  - *Technical:*
+    - Playback is through the Amperfy app.
+- **Baseball card catalog.** Photographs the front and back of a card, reads the details with a vision model, and looks up completed eBay sales. [Source](https://www.reddit.com/r/hermesagent/comments/1ynsv14/)
+  - *Technical:*
+    - A vision-language model reads both sides of the card when the photos are taken.
+    - Completed eBay sales are collected for the catalog.
+- **Avatars and companions.** A 3D avatar takes its voice session from Hermes. [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/) A desktop companion can control the PC, speak with interruptions, and check the screen on its own. [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/)
+  - *Technical:*
+    - The avatar project is a rebuild of Project Riko, with the voice session returning to Hermes through GPT Live.
+    - The companion runs on about 1 GB of VRAM.
+- **Generative music.** Turns Hermes activity into music in different styles. [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/)
+  - *Technical:*
+    - Uses SuperCollider, Fluidsynth, and Opus, inspired by the hermes-leitmotif plugin. [Repo](https://github.com/JustSteez/hermes-leitmotif)
 
 ## Learning, research, and health
 
 - **University admin.** Syncs room changes, Zoom links, and recordings to a calendar, requests library rooms, and downloads course material for offline use. [Source](https://www.reddit.com/r/hermesagent/comments/1ytyn56/)
-  - *Technical:* Course material is uploaded to OneDrive and synced for offline access.
-- **Study tools.** Creates flashcards for Mochi or Anki and watches journals for new articles. [Source](https://www.reddit.com/r/hermesagent/comments/1ytyn56/)
-  - *Technical:* Mochi's API is used for flashcards. A skill scans chosen journals and can save articles to Readwise Reader.
+  - *Technical:*
+    - Course material is uploaded to OneDrive and synced for offline access.
+- **Study tools.** Creates flashcards for Mochi or Anki and watches journals for new articles. [Source](https://www.reddit.com/r/hermesagent/comments/1ytyn56/) Comments also describe study guides, daily quizzes, practice questions from OCR notes, and a check of which exam questions are likely to repeat. [Source](https://www.reddit.com/r/hermesagent/comments/1ytyn56/)
+  - *Technical:*
+    - Mochi's API is used for flashcards.
+    - A skill scans chosen journals for authors or new articles and can save articles to Readwise Reader.
 - **Subject tutors.** Separate agents cover different subjects, each with its own material in an Obsidian vault. [Source](https://www.reddit.com/r/hermesagent/comments/1ytyn56/)
-  - *Technical:* Each agent's material sits in its own part of the vault, and handwritten Goodnotes notes are exported as PDFs.
+  - *Technical:*
+    - Each agent's material sits in its own part of the vault, and handwritten Goodnotes notes are exported as PDFs.
+- **Personal research library.** Deep research on a topic is distilled into Markdown files synced with Obsidian, then retrieved later. [Source](https://www.reddit.com/r/hermesagent/comments/1y9rv84/)
+  - *Technical:*
+    - The same setup talks to the agent over Matrix, including background analysis from a phone.
+    - Finished analysis can become a PDF report filed in Obsidian Sync.
+- **Teaching drills.** An AI teacher quizzes on the previous day's misses and checks math results with a math library, using Hermes as the interface. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
+  - *Technical:*
+    - Built with Antigravity, with Hermes as the interface.
+    - The quiz plan uses only what was failed the previous day, and a math library checks the result.
 - **Genealogy.** Traces family lines through old records, translates handwriting, and cites documents for each claim. [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/)
-  - *Technical:* Mostly DeepSeek V4.1 Flash, with MiMo 2.6 Flash for vision. Hard-to-read images were checked manually with Gemini. [Sample report](https://line.2319249.xyz/samples/Vigneault-Research-Findings.pdf)
-- **Knowledge base.** An MCP-backed vault serves personal and company documentation to Hermes. [Source](https://www.reddit.com/r/hermesagent/comments/1ynqs2j/)
-  - *Technical:* Company Brain supports shared and personal vaults, folder permissions, propose-only writes, versioned documents, and an audit log. [Repo](https://github.com/lucasfth/company-brain)
+  - *Technical:*
+    - Mostly DeepSeek V4.1 Flash, with MiMo 2.6 Flash for vision. Hard-to-read images were checked manually with Gemini.
+    - [Sample report](https://line.2319249.xyz/samples/Vigneault-Research-Findings.pdf)
+- **Knowledge base.** An MCP-backed vault serves personal and company documentation to Hermes. [Source](https://www.reddit.com/r/hermesagent/comments/1ynqs2j/) Several setups instead keep house, infrastructure, and skill notes in Obsidian and tell Hermes to read that vault at the start of a session. [Source](https://www.reddit.com/r/hermesagent/comments/1yvvl7o/)
+  - *Technical:*
+    - Company Brain supports shared and personal vaults. Folder grants are read, propose, or write, with inheritance, and a sealed folder such as `company/hr/` breaks inheritance.
+    - Writes can be propose-only. Documents are superseded rather than overwritten. A GDPR purge leaves a tombstone, and there is a full audit log.
+    - A nightly dreaming definition runs. Code mode lets an agent paste JavaScript to combine searches.
+    - Documents unused for 30 days are archived, stay searchable, and resurrect on read.
+    - The company vault had about 100k files before the rewrite. [Repo](https://github.com/lucasfth/company-brain)
 - **Training analysis.** Uses Apple Health and intervals.icu data to compare workouts, chart routes, and suggest rest days. [Source](https://www.reddit.com/r/hermesagent/comments/1yt8l0j/)
-  - *Technical:* Connects to intervals.icu with an API key. Hermes wrote a Python script to generate route maps and elevation graphs from GPS data. Runs on a local Qwen 4.
+  - *Technical:*
+    - Connects to intervals.icu with an API key. Apple Health data is shared from the Conduit phone app.
+    - Hermes analyzes workouts, training load, and heart-rate zones, then wrote a Python script to generate route maps and elevation graphs from GPS data because the first charts were slow.
+    - Runs on a local Qwen 4.
 - **Year in review.** The Hermes Wrapped skill searches past sessions and produces a reflection and an HTML report. [Source](https://www.reddit.com/r/hermesagent/comments/1yu0ptr/)
-  - *Technical:* Uses the built-in `session_search` tool. Install with `hermes skills install Neeeophytee/last-1-year/hermes-wrapped`. [Repo](https://github.com/Neeeophytee/last-1-year)
+  - *Technical:*
+    - Uses the built-in `session_search` tool, distinguishing the user's messages from assistant replies, filtering by date, and deduplicating overlapping results.
+    - The HTML renderer runs locally, uses no external dependencies or JavaScript, works offline, and can be saved as a PDF.
+    - Raw conversations, names, and personal messages stay out of the visual report.
+    - Install with `hermes skills install Neeeophytee/last-1-year/hermes-wrapped`. Needs the existing Hermes model and Python 3.9+. [Repo](https://github.com/Neeeophytee/last-1-year)
 
 ## Ways to reach the agent
 
 - **Topic lanes.** One agent in a Telegram group with about 20 topics, each with its own history and instructions. [Source](https://www.reddit.com/r/hermesagent/comments/1ypxxz7/)
-  - *Technical:* All topics share one agent and its memory. The agent can post into the matching topic on its own.
+  - *Technical:*
+    - All topics share one agent and its memory. The agent can post into the matching topic on its own.
+    - Telegram threaded mode in BotFather gives each thread its own Hermes session, and `/topic` can name the thread from the first message. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
+    - Some people use Signal or Matrix instead of Telegram.
 - **Specialist team.** Eight agents cover engineering, operations, editing, research, business, home, and voice. [Source](https://www.reddit.com/r/hermesagent/comments/1yrcz4x/) The configs are shared in a [follow-up post](https://www.reddit.com/r/hermesagent/comments/1ys454r/).
-  - *Technical:* A plugin lets profiles delegate work to each other and return results to the original conversation. The engineering agent uses Codex, and the voice agent connects to Echo devices and Home Assistant. [Repo](https://github.com/majorminorlabs/hermes-bot-team)
+  - *Technical:*
+    - The repo includes all eight profiles, their SOUL.md files, configuration, and a plugin that lets them delegate work and return results to the original conversation. [Repo](https://github.com/majorminorlabs/hermes-bot-team)
+    - The engineering agent uses Codex. The voice agent connects to Echo devices and Home Assistant.
+    - Guides cover memory, permissions enforced outside the model, engineering verification, resource management, and Echo plus Home Assistant.
+    - Models are intentionally omitted. The handoff system can be tested without Hermes installed.
 - **Phone call alerts.** Calls the owner when something urgent needs attention. [Source](https://www.reddit.com/r/hermesagent/comments/1yoclna/)
-  - *Technical:* The hermes-call app connects to your own server, and call rules are set in Hermes. The incoming call feature needs an Apple or Android developer account. [Repo](https://github.com/delzacbrown-ship-it/hermes-call)
+  - *Technical:*
+    - The hermes-call app connects to the owner's own server. Call rules are set in Hermes.
+    - The incoming call feature needs an Apple or Android developer account.
+    - Conversations stay on the phone or the server; the author's server only validates the account. [Repo](https://github.com/delzacbrown-ship-it/hermes-call)
+    - Comments say Conduit and Kyllene can also place that kind of call.
+    - Other setups use a Twilio number with ElevenLabs or a live voice model, or the Stack phone-number plugin. [Source](https://www.reddit.com/r/hermesagent/comments/1yrcz4x/) [Source](https://www.reddit.com/r/hermesagent/comments/1yop22g/)
 - **Smartwatch.** Bitty puts voice chat, reminders, and approvals on a Wear OS watch. [Source](https://www.reddit.com/r/hermesagent/comments/1yo0fw5/)
-  - *Technical:* Self-hosted with Docker Compose. Messages reach the watch over web push, and fixed commands such as turning off lights skip the model. [Repo](https://github.com/avilabss/bitty.cool)
+  - *Technical:*
+    - Wear OS app plus a self-hosted server. Hold-to-talk works with Hermes or OpenClaw.
+    - Claude Code, Codex, and OpenChamber permission prompts go to the watch; the wearer can allow once or deny, never always.
+    - Instant commands such as waking a desktop or turning off lights skip the model.
+    - Optional name and voice matching. Optional all-day listen uses a GPU worker to transcribe overnight and name speakers.
+    - A pause switch turns the mic and voice off. A browser console manages watches, voices, days, commands, and settings.
+    - Messages reach the watch over web push, with no Firebase. Installed with Docker Compose and an install script. MIT. [Repo](https://github.com/avilabss/bitty.cool)
 - **Desktop overlay.** Magic Cursor opens a remote Hermes agent with a mouse shake and shares the current screen context. [Source](https://www.reddit.com/r/hermesagent/comments/1yezbeg/)
-  - *Technical:* A 6 MB local client connects to Hermes on a VPS and can read the active window and control the computer.
+  - *Technical:*
+    - A 6 MB local client connects to Hermes on a headless VPS.
+    - With permission it reads the active window, pulls in code, docs, browser tabs, and terminal output, and can click, type, and navigate.
+    - The same client also works with Claude Code, Codex, and Antigravity.
+    - Commenters built similar Linux clients in about an hour.
 - **Family access.** Hervi is a simplified iPhone chat app so a family member can use Hermes without managing it. [Source](https://www.reddit.com/r/hermesagent/comments/1ynxh8w/)
-  - *Technical:* Each person gets a separate profile and joins by scanning an invite code. An optional plugin gives Hermes access to Reminders, Calendar, and other iPhone features. Requires iOS 26, and the App Store app did not yet support Hermes 1.x when posted. [Plugin](https://github.com/dillonbrowne/hervi-plugin)
+  - *Technical:*
+    - iPhone only, iOS 26 or later. An invite code is good for two minutes. Each person gets a separate profile.
+    - Photos have location stripped before they leave the phone. Scans can go to Calendar, Reminders, or a checklist.
+    - The optional MIT plugin lets Hermes ask the iPhone for Reminders, Calendar, Weather, town-level location, and optional read-only Health summaries. [Plugin](https://github.com/dillonbrowne/hervi-plugin)
+    - Every device request, including reads, shows Allow or Not now. Coordinates are not returned, and neither are event notes, attendees, or links. Health returns a summary, never individual readings.
+    - Push needs two switches; the relay gets a notification token, the kind of notice, and scrambled tags, never chat text.
+    - The App Store app at posting worked with Hermes 0.22.5 or later, before 0.24, via `hermes serve`. Plugin 0.5.0 added Hermes 1.x server support, but the App Store app did not yet speak that protocol.
+    - A family profile setup uses manual approvals and a short tool list with no commands, file reads, or browsing. Tailscale keeps traffic local.
+- **Outbound calls from the agent.** A Twilio number plus a live voice model lets the agent call stores and move through phone menus. [Source](https://www.reddit.com/r/hermesagent/comments/1yop22g/)
+  - *Technical:*
+    - Reported pairings include ElevenLabs, Gemini Live, and GPT Live, with a later preference for Gemini Live.
+    - The agent receives texts on the host machine and does not share the owner's personal phone number.
+    - The Stack plugin (`stack-account`, getstack.run) gives an agent a real number over one MCP server; commenters said not to let Hermes hold the call itself.
+- **Messaging bridges.** Pulls Google Messages, Facebook, Instagram, and iMessage into one inbox so bots can read and draft without driving a phone screen. [Source](https://www.reddit.com/r/hermesagent/comments/1yop22g/)
+  - *Technical:*
+    - Uses Mautrix bridges for Google Messages, Facebook, and Instagram, plus BlueBubbles on a Mac mini for iMessage.
+    - A unified inbox sits on a web page. A send lock blocks texts, calls, and spending until the owner approves.
 
 ## Common practices
 
 - **Start with one recurring chore.** Do it with Hermes in chat, save corrections into a skill, and only then schedule it. [Source](https://www.reddit.com/r/hermesagent/comments/1yp2wr6/)
-  - *Technical:* Run new jobs in shadow mode first, logging what they would do to a ledger before letting them act.
+  - *Technical:*
+    - Run new jobs in shadow mode first, logging what they would do to a ledger before letting them act.
+    - Corrections go into the skill, including a dated list of rulings, rather than staying in one chat.
+    - After a job acts, read the real surface back: refresh the queue, check the mod log, and read the flair back. A scheduler showing "ok" is not proof.
+    - Posting jobs read the thread back, and a ledger entry written after submit prevents a retry from double-posting.
+    - A dry-run path is required before a posting wrapper is trusted.
 - **Use scripts for mechanical steps.** Let scripts handle repeatable work and call the model for judgment or exceptions. [Source](https://www.reddit.com/r/hermesagent/comments/1yph9wn/)
-  - *Technical:* Have Hermes write the script and run it on cron or a poller. The script then asks Hermes to review the output.
+  - *Technical:*
+    - Have Hermes write the script and run it on cron or a poller. The script then asks Hermes to review the output.
+    - `hermes cron create --no-agent` runs a script and returns its output with no tokens. [Source](https://www.reddit.com/r/hermesagent/comments/1yq46vl/)
+    - Cron checks for mail or texts every few minutes can wake a model only when something needs attention. [Source](https://www.reddit.com/r/hermesagent/comments/1y9rv84/)
+    - On the flair job, the model writes a proposal and a script applies it.
 - **Gate risky actions outside the model.** Require approval for sending messages, spending money, and deleting, enforced by code or a separate service. [Source](https://www.reddit.com/r/hermesagent/comments/1yv3txc/)
-  - *Technical:* One setup routes mail through Dakia, which holds outgoing messages until the owner approves them.
+  - *Technical:*
+    - One setup routes mail through Dakia, which holds outgoing messages until the owner approves them.
+    - Another gives the agent its own mailbox and forwards only selected sources, limited to alerts and calendar events.
 - **Treat email as untrusted input.** Use read-only access and keep the step that reads email away from tools that can act. [Source](https://www.reddit.com/r/hermesagent/comments/1ymdsv8/)
-  - *Technical:* A classifier scores each email, fixed thresholds decide what passes, and the step that writes summaries has no tools.
+  - *Technical:*
+    - A classifier scores each email, fixed thresholds decide what passes, and the step that writes summaries has no tools.
+    - After a chat session opens an email, a suggested rule flags that session so memory writes, new tasks, and sends wait for confirmation.
+- **Keep credentials out of files.** Store API keys and SSH tokens in a password manager and put only a reference in env files. [Source](https://www.reddit.com/r/hermesagent/comments/1y8wxm4/)
+  - *Technical:*
+    - 1Password service-account tokens were mentioned for headless browser and SSH use, leaving only 1Password references in env files.
+    - The photo-archive playbook keeps credentials out of argv and uses `--env-file` with mode 600.
+- **Trim the default toolkit.** Remove unused skills and tools, and lock skills so the agent cannot rewrite them without approval. [Source](https://www.reddit.com/r/hermesagent/comments/1yvvl7o/)
+  - *Technical:*
+    - Several users disable self-modification after Hermes changed skills or production code on its own. One report said Hermes added 966 lines to its own production code without explicit approval.
+    - Another question about file transfers took almost 17 minutes, 48 tool calls, 21 skill or documentation loads, and two context compressions.
+    - One engineering agent used 34.5 million input and output tokens in under five days, excluding cache reads, plus 171 million cached tokens, of which almost 4.7 million went to context compression.
+    - Others keep a short `soul.md`, give each agent a narrow job, and have a weekly job review logs and add tools that cut token use.
+    - A coding-thread tip is to clean project skills regularly, because auto-improvement can keep leftover notes.
+- **Keep project rules with the project.** Store coding rules in the repository so another harness can pick up the same work. [Source](https://www.reddit.com/r/hermesagent/comments/1yotatd/)
+  - *Technical:*
+    - A private GitHub repo can also act as a mailbox for reports that another chat tool should read.
+    - One commenter asks Hermes to check previous Claude and OpenCode sessions on the same project to see where work stopped.
+- **Prefer an existing tool before building one.** Ask Hermes to check docs and established patterns before it writes a custom replacement. [Source](https://www.reddit.com/r/hermesagent/comments/1yvvl7o/)
+  - *Technical:*
+    - The reported method is to force that check through skills, reminders, and explicit prompts, covering best practices, official docs, and established patterns.
 - **Expect maintenance.** Several users report that complex multi-agent setups take ongoing troubleshooting. [Source](https://www.reddit.com/r/hermesagent/comments/1yvvl7o/)
-  - *Technical:* The example ran several specialist agents in a Proxmox LXC and found that simple handoffs between them needed custom workarounds.
+  - *Technical:*
+    - The example ran Hermes in a dedicated Proxmox LXC, with specialist agents for WordPress and WooCommerce, Proxmox, Home Assistant, and ComfyUI on a separate GPU machine, plus a personal assistant meant to delegate.
+    - Simple handoffs needed custom relays and MCP workarounds.
+    - Bot Mode's cross-machine messaging carried text only, so a photo could not be forwarded to the ComfyUI agent. A suggested workaround was to call the ComfyUI API directly on the local network.
+    - The setup used a Codex subscription.
 
 For more examples, see the weekly "What have you done with Hermes Agent this week?" threads on Fridays.

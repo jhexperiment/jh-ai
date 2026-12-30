@@ -448,9 +448,20 @@ services:
           create_host_path: false
     networks: [modulo]
 
+  tidy-little-nest:
+    <<: *hermes
+    container_name: ${HERMES_CONTAINER:-hermes}-tidy-little-nest
+    ports:
+      - "127.0.0.1:8644:8642"
+      - "127.0.0.1:9122:9120"
+    volumes:
+      - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-tidy-little-nest:/opt/data
+    networks: [tidy-little-nest]
+
 networks:
   hermes:
   modulo:
+  tidy-little-nest:
 ```
 
 `pnpm hermes:compose:up` is an alias for `pnpm hermes:start`. Follow the Compose logs with:

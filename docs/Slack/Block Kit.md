@@ -64,3 +64,7 @@ Replace your saved Slack formatting preference. Block Kit is enabled, so Markdow
 Ask the agent for a table in a new Slack thread. Threads that were already open may keep showing plain text tables. Tables larger than Slack's limits fall back to monospace text.
 
 Avoid copying the whole `hermes-agent` skill or `MEMORY.md` from the original agent. Both contain details that only apply to that agent.
+
+## Duplicate streaming messages
+
+The `slack-stream-dedupe` plugin prevents and cleans up duplicate streaming messages. See [Hermes Agent Modifications](../Hermes%20Agent/Modifications.md#slack-streaming-duplicates).

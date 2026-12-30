@@ -2,7 +2,7 @@
 
 Hermes reads the same `SKILL.md` format that Cursor uses, but it does not look in `.cursor/skills` on its own. Add that folder to the agent's external skill directories.
 
-The examples use the `modulo` agent, which mounts `~/Projects/modulo-canton-app-hermes` at `/workspace/modulo-canton-app-hermes`. See [Agents](Agents.md) for that setup.
+The examples use the `modulo` agent, which mounts `~/Projects/AI-modulo-canton-app` at `/workspace/AI-modulo-canton-app`. See [Agents](Agents.md) for that setup.
 
 Official references:
 
@@ -12,7 +12,7 @@ Official references:
 ## Load the skills
 
 ```sh
-pnpm hermes:agent:cli modulo config set skills.external_dirs '["/workspace/modulo-canton-app-hermes/.cursor/skills"]'
+pnpm hermes:agent:cli modulo config set skills.external_dirs '["/workspace/AI-modulo-canton-app/.cursor/skills"]'
 pnpm hermes:agent:restart modulo
 pnpm hermes:agent:cli modulo skills list
 ```
@@ -22,7 +22,7 @@ This writes the following to `~/Projects/AI/.hermes-modulo/config.yaml`:
 ```yaml
 skills:
   external_dirs:
-    - /workspace/modulo-canton-app-hermes/.cursor/skills
+    - /workspace/AI-modulo-canton-app/.cursor/skills
 ```
 
 Each skill needs `name` and `description` in its frontmatter. The project skills then appear alongside Hermes's own skills. Hermes reads the files in place, so changes in the repo carry over. If a directory does not exist, Hermes skips it without an error.

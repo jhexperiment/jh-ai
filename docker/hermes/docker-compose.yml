@@ -38,12 +38,12 @@ services:
       - "127.0.0.1:9121:9120"
     environment:
       <<: *hermes-env
-      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/modulo-canton-app-hermes
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-modulo-canton-app
     volumes:
       - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-modulo:/opt/data
       - type: bind
-        source: ${HOME}/Projects/modulo-canton-app-hermes
-        target: /workspace/modulo-canton-app-hermes
+        source: ${HOME}/Projects/AI-modulo-canton-app
+        target: /workspace/AI-modulo-canton-app
         bind:
           create_host_path: false
     networks: [modulo]

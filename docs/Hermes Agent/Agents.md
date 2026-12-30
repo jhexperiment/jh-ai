@@ -108,10 +108,10 @@ The `modulo` service mounts only `~/Projects/AI/.hermes-modulo` and publishes `8
 
 Change ports in the service definition. To change resource limits for one agent, override `deploy.resources.limits` in that service.
 
-The `modulo` service also mounts `~/Projects/modulo-canton-app-hermes` read-write at `/workspace/modulo-canton-app-hermes`. Its `HERMES_WRITE_SAFE_ROOT` includes that path so the file tools can edit the project. To start the agent's work there:
+The `modulo` service also mounts `~/Projects/AI-modulo-canton-app` read-write at `/workspace/AI-modulo-canton-app`. Its `HERMES_WRITE_SAFE_ROOT` includes that path so the file tools can edit the project. To start the agent's work there:
 
 ```sh
-pnpm hermes:agent:cli modulo config set terminal.cwd /workspace/modulo-canton-app-hermes
+pnpm hermes:agent:cli modulo config set terminal.cwd /workspace/AI-modulo-canton-app
 pnpm hermes:agent:restart modulo
 ```
 

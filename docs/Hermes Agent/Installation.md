@@ -438,12 +438,12 @@ services:
       - "127.0.0.1:9121:9120"
     environment:
       <<: *hermes-env
-      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/modulo-canton-app-hermes
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-modulo-canton-app
     volumes:
       - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-modulo:/opt/data
       - type: bind
-        source: ${HOME}/Projects/modulo-canton-app-hermes
-        target: /workspace/modulo-canton-app-hermes
+        source: ${HOME}/Projects/AI-modulo-canton-app
+        target: /workspace/AI-modulo-canton-app
         bind:
           create_host_path: false
     networks: [modulo]
@@ -487,6 +487,100 @@ docker compose -f docker/hermes/docker-compose.yml logs -f hermes
 If you run `docker compose` directly, export `HERMES_UID="$(id -u)"` and `HERMES_GID="$(id -g)"` first. Otherwise the file falls back to `10000`.
 
 Keep the image entrypoint. Overriding `entrypoint:` skips s6-overlay, which owns volume setup, privilege drop, and zombie reaping.
+
+## Move a project mount
+
+The `modulo` service bind-mounts a host project into the container. Use this procedure to move that checkout from `~/Projects/modulo-canton-app-hermes` to `~/Projects/AI-modulo-canton-app`. Keep the host folder name and the container path the same, as the `tidy-little-nest` service already does.
+
+See [Agents](Agents.md) for the `modulo` container and [Skills](Skills.md) for the project skill directory.
+
+### 1. Stop the agent
+
+```sh
+pnpm hermes:agent:stop modulo
+```
+
+This runs:
+
+```sh
+docker compose -f docker/hermes/docker-compose.yml stop modulo
+```
+
+Stop the container before moving the directory so the agent is not writing files during the rename.
+
+### 2. Move the checkout
+
+```sh
+mv ~/Projects/modulo-canton-app-hermes ~/Projects/AI-modulo-canton-app
+```
+
+The bind uses `create_host_path: false`. Create or move the destination first. Compose fails to start the service if that host path is missing.
+
+### 3. Update the Compose service
+
+In `docker/hermes/docker-compose.yml`, change the `modulo` bind and write-safe root:
+
+```yaml
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-modulo-canton-app
+    volumes:
+      - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-modulo:/opt/data
+      - type: bind
+        source: ${HOME}/Projects/AI-modulo-canton-app
+        target: /workspace/AI-modulo-canton-app
+        bind:
+          create_host_path: false
+```
+
+`HERMES_WRITE_SAFE_ROOT` has to include the new container path. File tools reject writes outside that list.
+
+### 4. Update the agent config
+
+Edit `~/Projects/AI/.hermes-modulo/config.yaml` so `terminal.cwd` and `skills.external_dirs` use the new container path:
+
+```yaml
+terminal:
+  cwd: /workspace/AI-modulo-canton-app
+skills:
+  external_dirs:
+    - /workspace/AI-modulo-canton-app/.cursor/skills
+```
+
+Do this while the container is stopped. After it is running, the same settings are:
+
+```sh
+pnpm hermes:agent:cli modulo config set terminal.cwd /workspace/AI-modulo-canton-app
+pnpm hermes:agent:cli modulo config set skills.external_dirs '["/workspace/AI-modulo-canton-app/.cursor/skills"]'
+```
+
+### 5. Recreate the container
+
+```sh
+pnpm hermes:agent:start modulo
+```
+
+This runs:
+
+```sh
+export HERMES_UID="$(id -u)"
+export HERMES_GID="$(id -g)"
+docker compose -f docker/hermes/docker-compose.yml up -d modulo
+```
+
+`up -d` recreates the container when the Compose file changed, so the new bind and `HERMES_WRITE_SAFE_ROOT` take effect. If you updated `config.yaml` after the container was already running, restart it:
+
+```sh
+pnpm hermes:agent:restart modulo
+```
+
+### 6. Confirm the new paths
+
+```sh
+docker inspect hermes-modulo --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{"\n"}}{{end}}'
+pnpm hermes:agent:cli modulo config get terminal.cwd
+pnpm hermes:agent:cli modulo config get skills.external_dirs
+```
+
+The inspect output should include the host path ending in `AI-modulo-canton-app` mapped to `/workspace/AI-modulo-canton-app`. The two config values should use `/workspace/AI-modulo-canton-app`.
 
 ## Optional: Web UI
 

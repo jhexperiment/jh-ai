@@ -1,0 +1,4 @@
+name: slack-stream-dedupe
+kind: standalone
+version: "1.0.0"
+description: Removes leftover Slack streaming previews when a later message repeats their text.

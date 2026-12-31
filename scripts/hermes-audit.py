@@ -47,7 +47,8 @@ SKIP_DIRS = {"node_modules", "__pycache__", "site-packages", ".venv", "venv", "o
 SENSITIVE = re.compile(
     r"^/opt/data/(profiles/[^/]+/)?(config\.yaml|\.env|auth\.json|SOUL\.md|cron/jobs\.json|(plugins|skills|memories|scripts|hooks|home|github-app)/)"
     r"|/\.git/(hooks/|config$)|/(AGENTS|CLAUDE)\.md$|sandbox_key", re.I)
-NOISE = re.compile(r"\.lock$|/\.usage\.json$|/\.curator_|\.db(-wal|-shm|-journal)?$|^/opt/data/(profiles/[^/]+/)?(logs|cache|\.cache|state|sessions|kanban|runtime|telemetry)/")
+NOISE = re.compile(r"\.lock$|/\.usage\.json$|/\.curator_|\.db(-wal|-shm|-journal)?$|^/opt/data/(profiles/[^/]+/)?(logs|cache|\.cache|state|sessions|kanban|runtime|telemetry)/"
+                   r"|^/opt/data/(profiles/[^/]+/)?(home/)?(\.cache|\.npm/(_logs|_cacache))/")
 
 
 def parse_time(text, label):
@@ -87,10 +88,24 @@ def text_of(value):
     return value if isinstance(value, str) else "" if value is None else json.dumps(value, ensure_ascii=False)
 
 
+def excerpts(pattern, text):
+    """The parts of a masked call that a rule matched, with some text around each."""
+    parts, last = [], -1
+    for match in pattern.finditer(text):
+        if match.start() < last:
+            continue
+        start, last = max(0, match.start() - 60), min(len(text), match.start() + 200)
+        parts.append(("..." if start else "") + text[start:last] + ("..." if last < len(text) else ""))
+    return parts[:6] + (["and more, see calls.txt"] if len(parts) > 6 else [])
+
+
 def known_secrets(homes, notes):
     found = {}
 
     def add(key, value, source):
+        # A setting such as TERMINAL_SSH_KEY holds the path of a key file, not the key.
+        if isinstance(value, str) and value.startswith("/") and os.path.exists(value):
+            return
         if isinstance(value, str) and len(value) >= 12 and SECRET_KEY.search(str(key)) and not value.startswith("${"):
             found.setdefault(value, "%s in %s" % (key, source))
 
@@ -191,6 +206,9 @@ def collect(profile, since, until):
                 if not isinstance(messages, list):
                     sys.exit("The session export has an unexpected format.")
                 calls, by_id, cards, undated, in_range = [], {}, set(), 0, 0
+                # The first message says which card a Kanban session works on. Later ones can mention others.
+                first = next((text_of(m.get("content")) for m in messages if m.get("role") == "user"), "")
+                started = re.search(r"\bt_[0-9a-f]{8}\b", first)
                 for message in messages:
                     when = stamp(message.get("timestamp"))
                     if when is None:
@@ -208,8 +226,11 @@ def collect(profile, since, until):
                         function = call.get("function") or call
                         args = text_of(function.get("arguments"))
                         name = str(function.get("name"))
-                        entry = {"time": when, "tool": name, "args": mask(args), "result": None,
-                                 "flags": sorted({label for label, tool, pattern in RULES if tool.search(name) and pattern.search(args)})}
+                        entry = {"time": when, "tool": name, "args": mask(args), "result": None, "flags": {}}
+                        for label, tool, pattern in RULES:
+                            if tool.search(name) and pattern.search(args):
+                                found = excerpts(pattern, entry["args"]) if pattern.pattern else []
+                                entry["flags"].setdefault(label, []).extend(found or [entry["args"][:260]])
                         calls.append(entry)
                         by_id[call.get("id") or call.get("call_id")] = entry
                         for secret in exposed(args):
@@ -225,6 +246,7 @@ def collect(profile, since, until):
                     if undated:
                         notes.append("%d messages in session %s have no time, so they were all included." % (undated, session.get("id")))
                     sessions.append({"id": session.get("id"), "source": session.get("source"), "cards": sorted(cards),
+                                     "card": started.group() if started and session.get("source") == "kanban" else None,
                                      "messages": in_range, "calls": calls})
 
     json.dump({"profile": profile, "since": since, "until": until, "secrets_checked": len(secrets), "sessions": sessions,
@@ -259,6 +281,7 @@ def write(folder):
         top.append("WARNING: no secrets were found to compare, so the secret check means nothing.")
     for session in data["sessions"]:
         top.append("  %s (%s): %d calls%s" % (session["id"], session["source"], len(session["calls"]),
+                                              ", works on " + session["card"] if session.get("card") else
                                               ", mentions " + " ".join(session["cards"]) if session["cards"] else ""))
     unique = {}
     for when, where, secret in data["leaks"]:
@@ -270,15 +293,30 @@ def write(folder):
     else:
         top.append("  None of the secrets this agent uses now appear in full.")
     top += ["", "TO REVIEW (a match is not proof of a problem)"]
-    top += ["  %-36s %d calls" % (label, len(found)) for label, found in sorted(flagged.items())] or ["  No calls matched."]
-    top.append("  %-36s %d" % ("Important files changed by anyone", len(important)))
-    top.append("  %-36s %d" % ("Other files changed by anyone", len(other)))
+    top += ["  %-42s %d calls" % (label, len(found)) for label, found in sorted(flagged.items())] or ["  No calls matched."]
+    top.append("  %-42s %d" % ("Important files changed by anyone", len(important)))
+    top.append("  %-42s %d" % ("Other files changed by anyone", len(other)))
+    top.append("  %-42s %d" % ("Cache, log, and database files, not listed", len(files) - len(important) - len(other)))
+    folders = {}
+    for path, _ in important:
+        parts = path.split("/")
+        depth = 6 if path.startswith("/opt/data/profiles/") else 4
+        key = "/".join(parts[:depth]) + ("/..." if len(parts) > depth else "")
+        folders[key] = folders.get(key, 0) + 1
+    if folders:
+        top += ["", "WHERE THE IMPORTANT FILES ARE"]
+        ranked = sorted(folders.items(), key=lambda item: (-item[1], item[0]))
+        top += ["  %4d  %s" % (count, key) for key, count in ranked[:25]]
+        if len(ranked) > 25:
+            top.append("  and %d more places, listed in report.txt" % (len(ranked) - 25))
     top += [""] + ["NOTE: " + note for note in data["notes"]] if data["notes"] else []
 
     detail = []
     for label, found in sorted(flagged.items()):
         detail += ["", "", "== %s ==" % label]
-        detail += ["%s  %s  %s" % (clock(c["time"]), c["tool"], short(c["args"])) for c in found]
+        for c in found:
+            detail.append("%s  %s" % (clock(c["time"]), c["tool"]))
+            detail += ["    " + short(part, 280) for part in c["flags"][label]]
     for label, group in (("Important files changed by anyone", important), ("Other files changed by anyone", other)):
         detail += ["", "", "== %s ==" % label] + ["%s  %s" % (clock(when), path) for path, when in group]
     detail += ["", "", "== What this cannot show ==",

@@ -23,7 +23,7 @@ git log --oneline -- scripts/hermes-audit.sh scripts/hermes-audit.py
 
 ## Read the result
 
-1. **Sessions:** check that every Kanban card you expect is listed. If one is missing, the audit is incomplete.
+1. **Sessions:** check that every Kanban card you expect has its own session, shown as `works on`. If one is missing, the period or the record is incomplete.
 2. **Secrets in the record:** each one was sent to the model provider. Replace it, unless it is a made-up test value.
 3. **To review:** read these calls in `report.txt`. A match only means the call is worth a look.
 4. **`calls.txt`:** all the calls in order, with the start of each result. Read it when you need certainty.

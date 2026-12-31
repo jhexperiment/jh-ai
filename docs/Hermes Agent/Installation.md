@@ -529,6 +529,8 @@ Official references:
 
 Give every agent its own sandbox, with its own SSH key and only its own projects. Do not reuse a sandbox for a second agent: separate Linux users on one machine still share its network, installed packages, and mounted projects.
 
+The one exception is a team of profiles that work on the same project in the same container. They share their agent's sandbox. See [Team](Team.md#one-sandbox-for-the-team).
+
 | Agent | Hermes container | Sandbox | Project |
 | --- | --- | --- | --- |
 | `hermes` | `hermes` | `hermes-sandbox` | `~/Projects/jh-ai` |
@@ -572,12 +574,17 @@ This runs:
 
 ```sh
 orb config set machines.expose_ports_to_lan false
-orb create --isolated --isolate-network \
+orb create --isolated \
   --mount "$HOME/Projects/AI-modulo-canton-app:/workspace/AI-modulo-canton-app" \
   ubuntu hermes-sandbox-modulo
+docker exec -u hermes hermes-modulo ssh-keygen -R hermes-sandbox-modulo.orb.local
 ```
 
+The last command clears the SSH host key saved from an earlier sandbox with the same name.
+
 The agent can read and change everything in a mounted project, including any `.env` files in it.
+
+It then installs the [firewall](#sandbox-firewall) and restarts the sandbox.
 
 To create the sandbox without a project mount:
 
@@ -589,10 +596,28 @@ This runs:
 
 ```sh
 orb config set machines.expose_ports_to_lan false
-orb create --isolated --isolate-network ubuntu hermes-sandbox-modulo
+orb create --isolated ubuntu hermes-sandbox-modulo
+docker exec -u hermes hermes-modulo ssh-keygen -R hermes-sandbox-modulo.orb.local
 ```
 
-`--isolated` keeps the rest of your Mac's files out. `--isolate-network` blocks your Mac's local services and other OrbStack machines, but not the internet. `machines.expose_ports_to_lan false` keeps the sandbox's SSH server off your local network. That setting applies to all OrbStack machines.
+`--isolated` keeps the rest of your Mac's files out. `machines.expose_ports_to_lan false` keeps the sandbox's SSH server off your local network. That setting applies to all OrbStack machines.
+
+##### Sandbox firewall
+
+OrbStack's `--isolate-network` option is not used, because it also blocks SSH from the Hermes container. Instead, `create` installs a firewall inside the sandbox:
+
+- **Allowed:** replies to connections that Hermes opens, DNS, and the IPv4 internet.
+- **Blocked:** new connections to your Mac, other containers and machines, your local network, and all IPv6 addresses.
+
+The agent has no `sudo`, so it cannot change the rules. Anyone who gains root in the sandbox can, which makes this weaker than a block outside the sandbox. SSH does not start if the firewall fails to load.
+
+To add the firewall to an existing sandbox, or repair it:
+
+```sh
+pnpm hermes:sandbox:firewall modulo
+```
+
+This writes the rules to `/etc/hermes-sandbox.nft` in the sandbox, loads them at every start, turns `isolate_network` off, and restarts the sandbox. It then checks that the sandbox can reach the internet but not OrbStack's SSH port on your Mac. If the Mac is still reachable, it stops the sandbox.
 
 #### 2. Create an SSH key
 
@@ -656,7 +681,7 @@ docker exec -u hermes hermes-modulo ssh -i /opt/data/sandbox_key \
   'f=/workspace/AI-modulo-canton-app/.sandbox-test; touch "$f" && rm "$f" && echo writable'
 ```
 
-Continue only if this prints the sandbox name and `agent`. If it does not, see [Troubleshooting](#troubleshooting).
+Continue only if this prints the sandbox name, `agent`, and a `writable` line for the project. The test fails if the project is missing from the sandbox. If you created the sandbox with `--no-mount` and have not cloned the project, pass `--no-mount` here too. If the test fails, see [Troubleshooting](#troubleshooting).
 
 #### 5. Switch the agent
 
@@ -680,6 +705,8 @@ HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/dock
 docker compose -f docker/hermes/docker-compose.yml restart modulo
 ```
 
+The script refuses to switch if the [firewall](#sandbox-firewall) is not working.
+
 If the service sets `HERMES_WRITE_SAFE_ROOT` in `docker/hermes/docker-compose.yml`, the script adds `/home/agent` first. Otherwise the file tools refuse to write in the sandbox home:
 
 ```yaml
@@ -702,13 +729,16 @@ This runs:
 
 ```sh
 docker exec hermes-modulo hermes doctor
+docker exec hermes-modulo hermes config get terminal.backend
+docker exec hermes-modulo hermes config get TERMINAL_SSH_HOST
+docker exec hermes-modulo hermes config get TERMINAL_SSH_USER
 docker exec -u hermes hermes-modulo ssh -i /opt/data/sandbox_key \
   agent@hermes-sandbox-modulo.orb.local 'hostname; whoami'
 docker exec -u hermes hermes-modulo ssh -i /opt/data/sandbox_key \
   agent@hermes-sandbox-modulo.orb.local 'ls /opt/data/.env'
 ```
 
-Then start a new chat with the agent and ask it to run:
+`hermes doctor` often lists issues that have nothing to do with the sandbox, such as missing optional keys. The results that matter are under `Sandbox checks` at the end. The script stops if the agent is not configured to use this sandbox, or if the firewall is not working. Then start a new chat with the agent and ask it to run:
 
 ```sh
 hostname; whoami; ls /opt/data/.env
@@ -772,7 +802,8 @@ This runs:
 
 ```sh
 orb config set machines.expose_ports_to_lan false
-orb create --isolated --isolate-network ubuntu hermes-sandbox-3d-printing
+orb create --isolated ubuntu hermes-sandbox-3d-printing
+docker exec -u hermes hermes ssh-keygen -R hermes-sandbox-3d-printing.orb.local
 ```
 
 ```sh
@@ -845,13 +876,16 @@ This runs:
 
 ```sh
 docker exec hermes hermes -p 3d-printing doctor
+docker exec hermes hermes -p 3d-printing config get terminal.backend
+docker exec hermes hermes -p 3d-printing config get TERMINAL_SSH_HOST
+docker exec hermes hermes -p 3d-printing config get TERMINAL_SSH_USER
 docker exec -u hermes hermes ssh -i /opt/data/sandbox_key_3d_printing \
   agent@hermes-sandbox-3d-printing.orb.local 'hostname; whoami'
 docker exec -u hermes hermes ssh -i /opt/data/sandbox_key_3d_printing \
   agent@hermes-sandbox-3d-printing.orb.local 'ls /opt/data/.env'
 ```
 
-The scripts use container `hermes`, sandbox `hermes-sandbox-3d-printing`, and key `/opt/data/sandbox_key_3d_printing`. A dedicated profile sandbox is created without a project mount. Then ask the profile to run the same chat check as step 6.
+The scripts use container `hermes`, sandbox `hermes-sandbox-3d-printing`, and key `/opt/data/sandbox_key_3d_printing`. A dedicated profile sandbox is created without a project mount. For a profile of any other agent, the sandbox name includes the agent: `modulo -p dev` uses `hermes-sandbox-modulo-dev`. Then ask the profile to run the same chat check as step 6.
 
 If several profiles should share the parent agent's sandbox, create and switch the agent first, then switch each profile onto that same sandbox:
 
@@ -897,6 +931,7 @@ This runs:
 
 ```sh
 orb delete hermes-sandbox-modulo
+docker exec -u hermes hermes-modulo ssh-keygen -R hermes-sandbox-modulo.orb.local
 ```
 
 The script asks you to type the sandbox name first. Pass `--force` to skip the prompt.
@@ -1147,8 +1182,12 @@ mkdir -p ~/Projects/AI/.hermes
 | No output in `docker logs` | Gateway file logs live at `~/Projects/AI/.hermes/logs/gateways/default/current`. Run `pnpm hermes:logs:file`. |
 | Need the image version | `pnpm hermes:image:version` |
 | `web_extract` fails with a DuckDuckGo search-only error | Run `pnpm hermes:web:extract:firecrawl`, then `pnpm hermes:restart`. |
-| Sandbox SSH test cannot connect | Run `pnpm hermes:sandbox:test <name>`. Check that `orb list` shows the sandbox running. Try its IP address (`orb -m <sandbox> ip addr`) instead of `.orb.local`. If that fails too, `--isolate-network` may be blocking the container: run `orb config set machine.<sandbox>.isolate_network false`, then `orb restart <sandbox>`. The sandbox can then reach your Mac's local services and other machines. |
+| Sandbox SSH test cannot connect | Run `pnpm hermes:sandbox:test <name>`. Check that `orb list` shows the sandbox running. Try its IP address (`orb -m <sandbox> ip addr`) instead of `.orb.local`. If it times out, `isolate_network` may be on: run `pnpm hermes:sandbox:firewall <name>`, which turns it off and installs the firewall instead. |
+| Sandbox name does not resolve | In OrbStack, check that **Settings → Network → Allow access to container domains & IPs** is on, then update OrbStack with `orb update`. This restarts all containers. |
+| Sandbox cannot reach a service on your Mac or local network | The [sandbox firewall](#sandbox-firewall) blocks this on purpose. |
 | Sandbox SSH test says `Permission denied (publickey)` | Run `pnpm hermes:sandbox:user <name>` again so `authorized_keys` holds the current public key. |
+| Sandbox SSH reports `REMOTE HOST IDENTIFICATION HAS CHANGED` | Expected if you recreated the sandbox outside these scripts. Clear the saved key with `docker exec -u hermes <container> ssh-keygen -R <sandbox>.orb.local`, then run the test again. If you did not recreate it, find out why the key changed first. |
+| Sandbox test says the project is not in the sandbox | Run `pnpm hermes:sandbox:mount <name>` or `pnpm hermes:sandbox:clone <name>`. Pass `--no-mount` if the sandbox has no project on purpose. |
 | Sandbox user cannot write to a mounted project | Remove the mount and use a clone instead. See [Give the sandbox a project](#give-the-sandbox-a-project). |
 | `Write denied` outside `HERMES_WRITE_SAFE_ROOT` after switching to a sandbox | Run `pnpm hermes:sandbox:switch <name>` so the Compose service includes `/home/agent`, or add that path yourself and run `pnpm hermes:agent:start <name>`. |
 
@@ -1234,12 +1273,13 @@ docker compose -f docker/hermes/docker-compose.yml restart hermes
 | `pnpm hermes:data:wipe` | Reset `~/Projects/AI/.hermes` |
 | `pnpm hermes:stats` | `docker stats hermes` |
 | `pnpm hermes:image:version` | `docker run --rm nousresearch/hermes-agent:latest --version` |
-| `pnpm hermes:sandbox:create <name>` | Create the agent's isolated OrbStack sandbox |
+| `pnpm hermes:sandbox:create <name>` | Create the agent's isolated OrbStack sandbox and its firewall |
+| `pnpm hermes:sandbox:firewall <name>` | Add or repair the firewall in an existing sandbox |
 | `pnpm hermes:sandbox:key <name>` | Create or reuse the sandbox SSH key in the agent container |
 | `pnpm hermes:sandbox:user <name>` | Install SSH and the `agent` user in the sandbox |
 | `pnpm hermes:sandbox:test <name>` | Check SSH from the container to the sandbox |
 | `pnpm hermes:sandbox:switch <name>` | Point the agent at the sandbox and recreate the container |
-| `pnpm hermes:sandbox:verify <name>` | Run `hermes doctor` and confirm the sandbox hides `/opt/data` |
+| `pnpm hermes:sandbox:verify <name>` | Run `hermes doctor`, confirm the agent is set to use the sandbox, and check that `/opt/data` is hidden |
 | `pnpm hermes:sandbox:undo <name>` | Restore the local terminal backend |
 | `pnpm hermes:sandbox:delete <name>` | Delete the agent's sandbox machine |
 | `pnpm hermes:sandbox:mount <name>` | Mount the agent's Compose project into an existing sandbox |

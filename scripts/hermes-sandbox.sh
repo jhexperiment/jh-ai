@@ -74,10 +74,18 @@ fi
 
 command -v orb >/dev/null 2>&1 || die "OrbStack is required. Install it, then retry."
 
+DEDICATED_PROFILE=""
+shared_flag=""
+if [ "$SHARED" = 1 ]; then
+  shared_flag=" --shared"
+else
+  DEDICATED_PROFILE=$PROFILE
+fi
+
 # Read this agent's container name and workspace mounts from Compose.
 settings=$(docker compose -f "$COMPOSE_FILE" config --format json | python3 -c '
 import json, sys
-name = sys.argv[1]
+name, profile = sys.argv[1], sys.argv[2]
 services = json.load(sys.stdin)["services"]
 svc = services.get(name)
 if svc is None:
@@ -85,6 +93,11 @@ if svc is None:
 container = svc.get("container_name") or ""
 if not container:
     sys.exit(4)
+# A dedicated profile sandbox must not get a name that another agent could use.
+if profile:
+    suffix = profile if name == "hermes" else name + "-" + profile
+    if suffix in services or (name == "hermes" and any(suffix.startswith(s + "-") for s in services)):
+        sys.exit(5)
 write_root = (svc.get("environment") or {}).get("HERMES_WRITE_SAFE_ROOT") or ""
 print(container)
 print(write_root)
@@ -93,10 +106,11 @@ for vol in svc.get("volumes", []):
     source = vol.get("source") or ""
     if vol.get("type") == "bind" and target != "/opt/data" and source and target:
         print(source + "\t" + target)
-' "$AGENT") || {
+' "$AGENT" "$DEDICATED_PROFILE") || {
   case $? in
     3) die "No '$AGENT' service in docker/hermes/docker-compose.yml. Add one first (see docs/Hermes Agent/Agents.md)." ;;
     4) die "Service '$AGENT' needs a container_name." ;;
+    5) die "A sandbox for profile '$PROFILE' would clash with another agent's sandbox name. Rename the profile, or give it its own container." ;;
     *) die "Could not read docker/hermes/docker-compose.yml." ;;
   esac
 }
@@ -106,8 +120,14 @@ WRITE_ROOT=$(printf '%s\n' "$settings" | sed -n 2p)
 MOUNTS=$(printf '%s\n' "$settings" | sed -n '3,$p')
 
 # Dedicated profile sandboxes stay separate from the agent sandbox.
-if [ -n "$PROFILE" ] && [ "$SHARED" = 0 ]; then
-  SANDBOX="hermes-sandbox-$PROFILE"
+# Profiles of other agents include the agent name, because two agents can use the
+# same profile name.
+if [ -n "$DEDICATED_PROFILE" ]; then
+  if [ "$AGENT" = hermes ]; then
+    SANDBOX="hermes-sandbox-$PROFILE"
+  else
+    SANDBOX="hermes-sandbox-$AGENT-$PROFILE"
+  fi
   SANDBOX_KEY="/opt/data/sandbox_key_$(printf '%s' "$PROFILE" | tr '-' '_')"
   AUTO_MOUNT=0
 elif [ "$AGENT" = hermes ]; then
@@ -174,7 +194,19 @@ ssh_sandbox() {
   docker exec -u hermes "$CONTAINER" ssh -i "$SANDBOX_KEY" \
     -o StrictHostKeyChecking=accept-new \
     -o BatchMode=yes \
+    -o ConnectTimeout=10 \
     "$SANDBOX_USER@$SANDBOX.orb.local" "$@"
+}
+
+# A new machine has a new host key, and SSH refuses a changed one.
+forget_host_key() {
+  if ! docker ps --format '{{.Names}}' | grep -qx -- "$CONTAINER"; then
+    echo "Container $CONTAINER is not running, so its saved host key for $SANDBOX was kept." >&2
+    echo "If SSH later reports a changed host key, run: docker exec -u hermes $CONTAINER ssh-keygen -R $SANDBOX.orb.local" >&2
+    return 0
+  fi
+  # This fails when nothing has been saved yet, which is fine.
+  docker exec -u hermes "$CONTAINER" ssh-keygen -R "$SANDBOX.orb.local" >/dev/null 2>&1 || true
 }
 
 orb_mounts_value() {
@@ -250,19 +282,126 @@ connection_ok() {
   [ "$host" = "$SANDBOX" ] && [ "$user" = "$SANDBOX_USER" ]
 }
 
+# Check each project path from Compose, whether it is mounted or cloned.
 write_checks() {
-  mounts=$(orb config get "machine.$SANDBOX.mounts" 2>/dev/null || true)
-  [ -n "$mounts" ] || return 0
-  oldifs=$IFS
-  IFS=,
-  for mount in $mounts; do
-    dest=${mount#*:}
-    [ "$dest" != "$mount" ] || dest=$mount
-    ssh_sandbox "f='$dest/.sandbox-test'; touch \"\$f\" && rm \"\$f\" && echo writable" | grep -qx writable ||
-      die "Sandbox user cannot write to $dest. See Give the sandbox a project in docs/Hermes Agent/Installation.md."
-    echo "writable $dest"
+  if [ "$AUTO_MOUNT" != 1 ] || [ -z "$MOUNTS" ]; then
+    echo "No project to check"
+    return 0
+  fi
+  while IFS=$(printf '\t') read -r source target; do
+    [ -n "$target" ] || continue
+    result=$(ssh_sandbox "d='$target'; [ -d \"\$d\" ] || { echo missing; exit 0; }; f=\"\$d/.sandbox-test\"; touch \"\$f\" && rm \"\$f\" && echo writable") || result=failed
+    case "$result" in
+      writable) echo "writable $target" ;;
+      missing) die "$target is not in $SANDBOX. Run hermes:sandbox:mount or hermes:sandbox:clone, or pass --no-mount if the sandbox has no project." ;;
+      *) die "Sandbox user cannot write to $target. See Give the sandbox a project in docs/Hermes Agent/Installation.md." ;;
+    esac
+  done <<EOF
+$MOUNTS
+EOF
+}
+
+# Confirm that Hermes is configured to use this sandbox.
+expect_config() {
+  actual=$(hermes_cli config get "$1" 2>/dev/null) || actual="not set"
+  [ "$actual" = "$2" ] ||
+    die "$1 is '$actual', expected '$2'. Run: pnpm hermes:sandbox:switch $AGENT${PROFILE:+ -p $PROFILE}$shared_flag"
+}
+
+# OrbStack's --isolate-network also blocks SSH from the Hermes container, so the
+# sandbox blocks its own outgoing connections instead. Replies to Hermes, DNS, and
+# the IPv4 internet stay open. Only root in the sandbox can change the rules, and
+# SSH does not start without them.
+install_firewall() {
+  orb -m "$SANDBOX" -u root sh -c '
+    set -eu
+    if ! command -v nft >/dev/null 2>&1; then
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update
+      apt-get install -y nftables
+    fi
+    cat > /etc/hermes-sandbox.nft <<"RULES"
+table inet hermes_sandbox
+delete table inet hermes_sandbox
+table inet hermes_sandbox {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    oifname "lo" accept
+    ct state established,related accept
+    udp dport { 53, 67 } accept
+    tcp dport 53 accept
+    icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept
+    meta nfproto ipv6 reject
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } reject
+  }
+}
+RULES
+    nft -c -f /etc/hermes-sandbox.nft
+    cat > /etc/systemd/system/hermes-sandbox-firewall.service <<"UNIT"
+[Unit]
+Description=Block sandbox access to the Mac and local networks
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/hermes-sandbox.nft
+
+[Install]
+WantedBy=sysinit.target
+UNIT
+    mkdir -p /etc/systemd/system/ssh.service.d
+    cat > /etc/systemd/system/ssh.service.d/hermes-firewall.conf <<"DROPIN"
+[Unit]
+Requires=hermes-sandbox-firewall.service
+After=hermes-sandbox-firewall.service
+DROPIN
+    systemctl daemon-reload
+    systemctl enable hermes-sandbox-firewall.service
+    systemctl restart hermes-sandbox-firewall.service
+  ' </dev/null
+}
+
+sandbox_root() {
+  orb -m "$SANDBOX" -u root bash -c "$1" </dev/null >/dev/null 2>&1
+}
+
+# OrbStack's own SSH server on the Mac (port 32222) is the test target.
+firewall_blocks() {
+  sandbox_root 'nft list table inet hermes_sandbox' || return 1
+  ! sandbox_root 'timeout 5 bash -c "</dev/tcp/host.orb.internal/32222"'
+}
+
+internet_ok() {
+  tries=0
+  until sandbox_root 'timeout 5 bash -c "</dev/tcp/github.com/443"'; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 10 ] || return 1
+    sleep 1
   done
-  IFS=$oldifs
+}
+
+require_firewall() {
+  firewall_blocks || die "The firewall in $SANDBOX is missing or not working. Run: pnpm hermes:sandbox:firewall $AGENT${PROFILE:+ -p $PROFILE}$shared_flag"
+}
+
+# Load the rules before turning off OrbStack's isolation, then restart to prove
+# that they survive a restart.
+setup_firewall() {
+  install_firewall
+  orb config set "machine.$SANDBOX.isolate_network" false >/dev/null
+  orb restart "$SANDBOX"
+  wait_machine
+  if ! internet_ok; then
+    die "$SANDBOX has no internet access with the firewall on."
+  fi
+  if ! firewall_blocks; then
+    orb stop "$SANDBOX"
+    die "The firewall in $SANDBOX is not blocking your Mac, so the sandbox was stopped."
+  fi
+  echo "Firewall on: $SANDBOX can reach the internet but not your Mac or local networks."
 }
 
 case "$cmd" in
@@ -273,9 +412,9 @@ case "$cmd" in
     orb config set machines.expose_ports_to_lan false >/dev/null
     if machine_exists; then
       require_machine
-      echo "Sandbox $SANDBOX already exists."
+      echo "Sandbox $SANDBOX already exists. To add or repair its firewall, run: pnpm hermes:sandbox:firewall $AGENT${PROFILE:+ -p $PROFILE}"
     else
-      set -- orb create --isolated --isolate-network
+      set -- orb create --isolated
       if [ "$AUTO_MOUNT" = 1 ] && [ -n "$MOUNTS" ]; then
         while IFS=$(printf '\t') read -r source target; do
           [ -n "$source" ] || continue
@@ -288,9 +427,16 @@ EOF
       set -- "$@" ubuntu "$SANDBOX"
       "$@"
       wait_machine
+      forget_host_key
+      setup_firewall
       echo "Created sandbox $SANDBOX"
     fi
     echo "OrbStack machine ports stay private (machines.expose_ports_to_lan=false)."
+    ;;
+  firewall)
+    require_machine
+    wait_machine
+    setup_firewall
     ;;
   key)
     require_running
@@ -343,9 +489,8 @@ EOF
     require_running
     docker exec -u hermes "$CONTAINER" test -f "$SANDBOX_KEY" ||
       die "No SSH key in $CONTAINER. Run: pnpm hermes:sandbox:key $AGENT${PROFILE:+ -p $PROFILE}"
-    shared_flag=
-    [ "$SHARED" = 1 ] && shared_flag=" --shared"
     connection_ok || die "SSH test failed. Run: pnpm hermes:sandbox:test $AGENT${PROFILE:+ -p $PROFILE}$shared_flag"
+    require_firewall
     ensure_write_root
     hermes_cli config set TERMINAL_SSH_HOST "$SANDBOX.orb.local"
     hermes_cli config set TERMINAL_SSH_USER "$SANDBOX_USER"
@@ -359,16 +504,22 @@ EOF
     ;;
   verify)
     require_running
-    if [ -n "$PROFILE" ]; then
-      hermes_cli doctor
-    else
-      sh "$ROOT/scripts/hermes-agent.sh" doctor "$AGENT"
+    # Doctor also fails on issues unrelated to the sandbox, such as missing optional keys.
+    if ! hermes_cli doctor; then
+      echo "Hermes doctor listed issues above. They may not involve the sandbox."
     fi
+    echo
+    echo "Sandbox checks:"
+    expect_config terminal.backend ssh
+    expect_config TERMINAL_SSH_HOST "$SANDBOX.orb.local"
+    expect_config TERMINAL_SSH_USER "$SANDBOX_USER"
     connection_ok || die "SSH test failed for $SANDBOX_USER@$SANDBOX.orb.local."
     if ssh_sandbox 'ls /opt/data/.env' >/dev/null 2>&1; then
       die "The sandbox can still read /opt/data/.env."
     fi
-    echo "Sandbox $SANDBOX is in use as $SANDBOX_USER, and /opt/data/.env is hidden."
+    require_firewall
+    echo "The firewall blocks $SANDBOX from your Mac."
+    echo "Hermes is configured to use $SANDBOX as $SANDBOX_USER, and /opt/data/.env is hidden."
     echo "Start a new chat and ask the agent to run: hostname; whoami; ls /opt/data/.env"
     ;;
   undo)
@@ -386,6 +537,7 @@ EOF
       [ "$answer" = "$SANDBOX" ] || die "Sandbox $SANDBOX was kept."
     fi
     orb delete -f "$SANDBOX"
+    forget_host_key
     echo "Deleted sandbox $SANDBOX"
     ;;
   mount)

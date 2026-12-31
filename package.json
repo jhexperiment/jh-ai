@@ -90,6 +90,7 @@
     "hermes:agent:slack:manifest": "sh scripts/hermes-agent.sh slack-manifest",
     "hermes:agent:delete-profile": "sh scripts/hermes-agent.sh delete-profile",
     "hermes:sandbox:create": "sh scripts/hermes-sandbox.sh create",
+    "hermes:sandbox:firewall": "sh scripts/hermes-sandbox.sh firewall",
     "hermes:sandbox:key": "sh scripts/hermes-sandbox.sh key",
     "hermes:sandbox:user": "sh scripts/hermes-sandbox.sh user",
     "hermes:sandbox:test": "sh scripts/hermes-sandbox.sh test",

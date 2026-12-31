@@ -28,7 +28,7 @@ services:
       - "127.0.0.1:9120:9120"
     environment:
       <<: *hermes-env
-      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/jh-ai
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/jh-ai:/home/agent
     volumes:
       - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}:/opt/data
       - type: bind
@@ -64,7 +64,7 @@ services:
       - "127.0.0.1:9122:9120"
     environment:
       <<: *hermes-env
-      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-tidy-little-nest
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-tidy-little-nest:/home/agent
     volumes:
       - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-tidy-little-nest:/opt/data
       - type: bind
@@ -74,7 +74,26 @@ services:
           create_host_path: false
     networks: [tidy-little-nest]
 
+  3d-printing:
+    <<: *hermes
+    container_name: ${HERMES_CONTAINER:-hermes}-3d-printing
+    ports:
+      - "127.0.0.1:8645:8642"
+      - "127.0.0.1:9123:9120"
+    environment:
+      <<: *hermes-env
+      # HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-3d-printing
+    volumes:
+      - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-3d-printing:/opt/data
+      # - type: bind
+      #   source: ${HOME}/Projects/AI-3d-printing
+      #   target: /workspace/AI-3d-printing
+      #   bind:
+      #     create_host_path: false
+    networks: [3d-printing]
+
 networks:
   hermes:
   modulo:
   tidy-little-nest:
+  3d-printing:

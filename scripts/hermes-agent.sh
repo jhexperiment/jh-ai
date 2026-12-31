@@ -258,6 +258,20 @@ case "$cmd" in
   model)
     hermes_in "$NAME" model
     ;;
+  skills)
+    usage="Usage: pnpm hermes:agent:skills <name> [-p <profile>]"
+    case "$#:${1:-}" in
+      0:) ;;
+      2:-p | 2:--profile)
+        case "$2" in
+          "" | -*) die "$usage" ;;
+        esac
+        ;;
+      *) die "$usage" ;;
+    esac
+    hermes_in "$NAME" "$@" skills config
+    echo "If you changed any skills, a restart is needed: pnpm hermes:agent:restart $AGENT"
+    ;;
   docs-copy)
     require_data
     [ -d "$SOURCE_DATA/hermes-docs-mcp" ] || die "Missing $SOURCE_DATA/hermes-docs-mcp"

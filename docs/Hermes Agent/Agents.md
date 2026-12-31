@@ -375,6 +375,7 @@ Then start the container as in step 3. To use Cursor models, install `cursor-pro
 | `pnpm hermes:agent:cursor:plugin <name>` | Install `cursor-provider`, restart, and run `hermes doctor` |
 | `pnpm hermes:agent:cursor:auth <name>` | `hermes auth add cursor` |
 | `pnpm hermes:agent:model <name>` | `hermes model` |
+| `pnpm hermes:agent:skills <name> [-p profile]` | Choose which skills are on or off. See [Disable Skills](Disable%20Skills.md) |
 | `pnpm hermes:agent:docs:copy <name>` | Copy `hermes-docs-mcp` from the original install |
 | `pnpm hermes:agent:docs:remove <name>` | Remove the `hermes-docs` MCP entry |
 | `pnpm hermes:agent:webapp <name>` | Enable the Web UI, set its password, and restart |

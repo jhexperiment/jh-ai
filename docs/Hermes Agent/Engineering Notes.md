@@ -45,6 +45,18 @@ Hermes v1.1.2 asks for approval before writing to instruction files such as `AGE
 
 - **Checked:** `tools/builtin/files/guards.py` and a refused edit during a card, 2026-12-31.
 
+## Skills
+
+Setup steps are in [Disable Skills](Disable%20Skills.md).
+
+### How the disabled skill lists behave
+
+- `hermes-agent` cannot be disabled. The picker drops it from the list when saving, and Hermes ignores it in `config.yaml`.
+- A skill is off on a platform if it is in `skills.disabled` or in that platform's list. Saving a platform in the picker copies the global list into the platform's list, so turning a skill on globally later can leave it off there.
+- `hermes skills config` exits with 0 even when nothing changed.
+- `hermes skills opt-out --remove` can delete `hermes-agent`, but the next skill sync adds it back, even while opted out.
+- **Checked:** read in the source of the v1.1.2 tag on GitHub (`hermes_cli/skills_config.py`, `agent/skill_utils.py`, `tools/skills_sync.py`, `tools/skills_sync_bundled_ops.py`), 2026-12-31. Not run.
+
 ## Slack
 
 ### Messages posted with a user token are dropped

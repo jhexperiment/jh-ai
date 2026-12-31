@@ -4,6 +4,8 @@ Hermes reads the same `SKILL.md` format that Cursor uses, but it does not look i
 
 The examples use the `modulo` agent, which mounts `~/Projects/AI-modulo-canton-app` at `/workspace/AI-modulo-canton-app`. See [Agents](Agents.md) for that setup.
 
+To turn off skills an agent does not need, see [Disable Skills](Disable%20Skills.md).
+
 Official references:
 
 - [External skill directories](https://hermesagent.com/docs/user-guide/features/skills#external-skill-directories)

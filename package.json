@@ -83,6 +83,7 @@
     "hermes:agent:cursor:plugin": "sh scripts/hermes-agent.sh cursor-plugin",
     "hermes:agent:cursor:auth": "sh scripts/hermes-agent.sh cursor-auth",
     "hermes:agent:model": "sh scripts/hermes-agent.sh model",
+    "hermes:agent:skills": "sh scripts/hermes-agent.sh skills",
     "hermes:agent:docs:copy": "sh scripts/hermes-agent.sh docs-copy",
     "hermes:agent:docs:remove": "sh scripts/hermes-agent.sh docs-remove",
     "hermes:agent:webapp": "sh scripts/hermes-agent.sh webapp",

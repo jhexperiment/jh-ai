@@ -33,6 +33,7 @@ Official references:
 - [Optional: Slack](#optional-slack)
 - [5. Remove the original copy](#5-remove-the-original-copy)
 - [Managing the new container](#managing-the-new-container)
+- [Deleting a profile](#deleting-a-profile)
 - [Alternative: start from an empty directory](#alternative-start-from-an-empty-directory)
 - [pnpm script reference](#pnpm-script-reference)
 
@@ -274,6 +275,8 @@ This runs:
 docker exec -it hermes hermes profile delete modulo
 ```
 
+See [Deleting a profile](#deleting-a-profile) for what to check first and what is removed.
+
 ## Managing the new container
 
 Use the `pnpm hermes:agent:*` scripts for the new container. The original `pnpm hermes:*` scripts target only the `hermes` service.
@@ -284,6 +287,50 @@ To run any other Hermes command in the new container, pass it after the agent na
 
 ```sh
 pnpm hermes:agent:cli modulo mcp list
+```
+
+## Deleting a profile
+
+Deleting a profile permanently removes its directory in the original install, `~/Projects/AI/.hermes/profiles/<name>`. That includes its config, `.env`, memories, sessions, and skills. Hermes also stops the profile's gateway and removes its shell alias. The `default` profile cannot be deleted this way.
+
+The command runs only in the `hermes` container. It does not restart that container, and it does not touch the isolated agent's container or its data in `~/Projects/AI/.hermes-<name>`.
+
+### If the profile was moved to its own container
+
+Check that the new agent works first. The delete script only checks that its data directory exists.
+
+```sh
+pnpm hermes:agent:list
+pnpm hermes:agent:doctor modulo
+```
+
+Anything the original profile did after the move exists only in the original copy. Then delete it:
+
+```sh
+pnpm hermes:agent:delete-profile modulo
+```
+
+Type the profile name when asked to confirm.
+
+### If the profile was never moved
+
+The `pnpm` script refuses a name that has no service in `docker/hermes/docker-compose.yml`. Run the command directly instead. This deletes the only copy unless you have made another one:
+
+```sh
+docker exec -it hermes hermes profile delete <name>
+```
+
+### Confirm it is gone
+
+```sh
+docker exec hermes hermes profile list
+```
+
+If the delete reports that session identity cleanup is still pending, restart the original install and finish the cleanup:
+
+```sh
+pnpm hermes:restart
+docker exec hermes hermes profile purge-identity <name>
 ```
 
 ## Alternative: start from an empty directory

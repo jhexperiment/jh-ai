@@ -47,8 +47,8 @@ services:
     <<: *hermes
     container_name: ${HERMES_CONTAINER:-hermes}-personal
     ports:
-      - "127.0.0.1:8644:8642"
-      - "127.0.0.1:9122:9120"
+      - "127.0.0.1:8646:8642"
+      - "127.0.0.1:9124:9120"
     volumes:
       - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-personal:/opt/data
     networks: [personal]
@@ -289,6 +289,8 @@ To run any other Hermes command in the new container, pass it after the agent na
 pnpm hermes:agent:cli modulo mcp list
 ```
 
+To back up an agent, or keep its configuration in Git, see [Backup](Backup.md).
+
 ## Deleting a profile
 
 Deleting a profile permanently removes its directory in the original install, `~/Projects/AI/.hermes/profiles/<name>`. That includes its config, `.env`, memories, sessions, and skills. Hermes also stops the profile's gateway and removes its shell alias. The `default` profile cannot be deleted this way.
@@ -379,3 +381,5 @@ Then start the container as in step 3. To use Cursor models, install `cursor-pro
 | `pnpm hermes:agent:api <name>` | Enable the API server with a new key and restart |
 | `pnpm hermes:agent:slack:manifest <name>` | Write the Slack app manifest with the bot named "Hermes". To use another name, see [Slack Setup](Slack%20Setup.md#isolated-agent) |
 | `pnpm hermes:agent:delete-profile <name>` | Delete the leftover profile from the original install |
+| `pnpm hermes:backup <name> [folder]` | Save an encrypted [full backup](Backup.md#full-backup) of the agent |
+| `pnpm hermes:profile:export <name> <repo> [-p profile]` | Stage a profile's configuration, without secrets, in a [Git repo](Backup.md#git-export) |

@@ -1,0 +1,88 @@
+# Hermes Engineering Notes
+
+Findings about how Hermes, Slack, and the IDEs actually behave. The `default` and `hermes-engineer` agents both read this before Hermes engineering work and add to it afterward. See [Engineer](Engineer.md) for how they work together.
+
+Each entry gives the finding, how it was checked, and the date. Correct an entry when it turns out to be wrong. Setup steps belong in the other guides here, and secrets do not belong anywhere in this repo.
+
+## Backup and export
+
+Setup steps are in [Backup](Backup.md). All entries here are for Hermes v1.1.2.
+
+### `hermes backup` always covers the whole install
+
+`hermes -p <profile> backup` backs up the root data directory with every profile, not just the named one. The zip is not encrypted and includes `.env` and `auth.json`. If a file cannot be read, Hermes keeps the incomplete zip and exits with 1.
+
+- **Checked:** `run_backup` in `hermes_cli/backup.py`, and backups of a made-up data directory with and without `-p`, 2026-12-31.
+
+### `hermes profile export` is not safe or usable for Git
+
+- It leaves `dashboard.basic_auth.password_hash` and `secret` in `config.yaml`.
+- It includes sessions and memories. For a named profile it also includes `state.db` and logs. For `default` it leaves those two out.
+- It replaces anything that looks like a secret with `***`, including code. `self.api_key=api_key` becomes `self.api_key=***`, which is not valid Python. This changed 75 files in the skills and plugins of `default`.
+
+`scripts/hermes-profile-export.py` reads the profile directly for these reasons.
+
+- **Checked:** real exports of `default` and `hermes-engineer` compared with their source files, 2026-12-31.
+
+### `hermes import --keep-host` can pause the live gateway
+
+`--messaging-off` and `--routines-paused` only work together with `--keep-host`. That option finds the gateway to pause by profile name, not by data directory. Run in a live container with `HERMES_HOME` set to a scratch folder, it still acts on the real `gateway-default`.
+
+- **Do instead:** test imports in a separate container, or in a scratch home shaped like `<dir>/profiles/<unused name>`, which has no gateway.
+- **Checked:** `gateway_paused` in `hermes_cli/backup_keep_host/policy.py`, 2026-12-31. A test import with a scratch home reached the live gateway. The gateway did not accept the pause, so the import was refused and the gateway kept running. With the unused profile name the import worked, with Slack off and the job paused.
+
+### Ctrl-C does not stop a command started with `docker exec`
+
+Without `-t`, Ctrl-C ends `docker exec` on the Mac, but the command keeps running in the container. A script has to stop it and clean up its files. `scripts/hermes-backup.sh` saves the process ID for this.
+
+- **Checked:** general Docker behavior, simulated with a stand-in for `docker` on 2026-12-31. Not tested with real Docker.
+
+## Kanban runs
+
+### An unattended run cannot edit `Agents.md`
+
+Hermes v1.1.2 asks for approval before writing to instruction files such as `AGENTS.md`, `CLAUDE.md`, and `SOUL.md`. It ignores case, so our [Agents](Agents.md) guide counts as one. A Kanban run has nobody to approve the write, so it is refused. Leave edits to that guide to J H or an attended chat.
+
+- **Checked:** `tools/builtin/files/guards.py` and a refused edit during a card, 2026-12-31.
+
+## Slack
+
+### Messages posted with a user token are dropped
+
+Slack adds the posting app's `bot_id` to messages sent with a user token (`xoxp-`). Hermes v1.1.2 treats any message with a `bot_id` as a bot message, even when the author is listed in `platforms.slack.extra.api_human_users`. That list only helps when the message has no `bot_id`. By default (`allow_bots: none`) the message is dropped. `allow_bots: mentions` lets it past this check only if it @mentions the bot, and `all` always does, but both also let real bots through.
+
+- **Workaround:** the `slack-ide-posts` plugin in `packages/grok-build/hermes-slack-extension/hermes-plugin`. Remove it once Hermes fixes the issue.
+- **Checked:** v1.1.2 `plugins/platforms/slack/adapter.py` (`_event_declares_bot_sender`, `_drop_bot_sender`) and a test against the real adapter with a simulated Slack connection, 2026-12-31. The `bot_id` behavior comes from [hermes-agent#173325](https://github.com/NousResearch/hermes-agent/issues/173325) and has not been checked in our workspace.
+
+### Attachments
+
+Hermes v1.1.2 accepts any file type and saves every accepted file to disk for the agent to open.
+
+- **Size limit:** 20 MB for documents, meaning anything that is not an image, audio or video. Images, audio and video are limited only by `gateway.max_inbound_media_bytes` (128 MB by default). Setting that below 20 MB, other than `0` (no limit), lowers the document limit too. Empty documents are skipped.
+- **Text in the message:** the contents of UTF-8 text files up to 100 KB (102,400 bytes) also go directly in the message. Hermes must recognize the file as text, by its extension (`_TEXT_INJECT_EXTENSIONS`) or a `text/*` type from Slack. Forwarded files, files shared from another member, and files sent with a slash command are not inlined.
+- **Checked:** `_slack_attachment_limit`, `_cache_slack_file`, `_cache_slack_document` and `_collect_inbound_media` in the same file, 2026-12-31. The size, type and encoding rules were run against the real adapter methods with simulated downloads. The forwarded, shared and slash command exceptions were only read in the source.
+
+## IDEs
+
+### Files cannot be dragged from the editor into Slack
+
+VS Code does not hand Explorer files to other desktop apps. Editors built on it, such as Cursor and Grok Build Desktop, are expected to behave the same way.
+
+- **Checked:** [vscode#329709](https://github.com/microsoft/vscode/issues/329709), 2026-12-31. Not tested in Cursor or Grok Build Desktop.
+
+### Dropping Explorer files onto an extension
+
+Use a native tree view as the drop target. Dropping onto a webview needs Shift and stopped working in some VS Code releases.
+
+- **Checked:** tree view drops tested in VS Code's web version with the Hermes Slack extension, 2026-12-31. Webview problem reported in [vscode#339278](https://github.com/microsoft/vscode/issues/339278).
+
+### Chatting with Hermes in the editor over ACP
+
+`hermes acp` works, including reading a linked file from this repo. The Mac and the container use different paths, so the test translated `~/Projects/jh-ai` to `/workspace/jh-ai` in both directions.
+
+The two VS Code extensions checked have gaps:
+
+- **ACP Client** 0.2.0 lists Hermes, but its README says file attachments do not work yet.
+- **VSCode ACP** has no Hermes entry. It rejects dropped text files unless the agent advertises `embeddedContext`, which Hermes v1.1.2 does not.
+
+- **Checked:** a scripted ACP session with Hermes v1.1.2 and the source of both extensions, 2026-12-31. Neither extension was run with Hermes.

@@ -1101,7 +1101,7 @@ Later `pnpm hermes:*` commands keep using the volume while that container exists
 
 ## Upgrade
 
-Docker installs do not use `hermes update`. Pull a new image and recreate the container. The data directory is kept. The new image migrates `config.yaml` and `.env` and writes timestamped backups first.
+Docker installs do not use `hermes update`. Pull a new image and recreate the container. The data directory is kept. The new image migrates `config.yaml` and `.env` and writes timestamped backups first. Those stay in the same data directory, so [make a full backup](Backup.md#full-backup) before a big upgrade.
 
 ```sh
 pnpm hermes:upgrade

@@ -102,7 +102,13 @@ pnpm hermes:agent:cli modulo -p dev config get terminal.backend
 pnpm hermes:agent:cli modulo -p qa config get terminal.backend
 ```
 
-With a sandbox, expect `ssh` three times. If you add or change the sandbox later, repeat its [switch step](Installation.md#5-switch-the-agent) for each profile by adding `-p dev` or `-p qa` after `modulo`.
+With a sandbox, expect `ssh` three times. If you add or change the sandbox later, switch `modulo` first, then switch each profile onto that same sandbox:
+
+```sh
+pnpm hermes:sandbox:switch modulo
+pnpm hermes:sandbox:switch modulo -p dev --shared
+pnpm hermes:sandbox:switch modulo -p qa --shared
+```
 
 To give a role a different model, run the wizard for that profile:
 

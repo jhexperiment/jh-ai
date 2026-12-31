@@ -88,7 +88,17 @@
     "hermes:agent:webapp": "sh scripts/hermes-agent.sh webapp",
     "hermes:agent:api": "sh scripts/hermes-agent.sh api",
     "hermes:agent:slack:manifest": "sh scripts/hermes-agent.sh slack-manifest",
-    "hermes:agent:delete-profile": "sh scripts/hermes-agent.sh delete-profile"
+    "hermes:agent:delete-profile": "sh scripts/hermes-agent.sh delete-profile",
+    "hermes:sandbox:create": "sh scripts/hermes-sandbox.sh create",
+    "hermes:sandbox:key": "sh scripts/hermes-sandbox.sh key",
+    "hermes:sandbox:user": "sh scripts/hermes-sandbox.sh user",
+    "hermes:sandbox:test": "sh scripts/hermes-sandbox.sh test",
+    "hermes:sandbox:switch": "sh scripts/hermes-sandbox.sh switch",
+    "hermes:sandbox:verify": "sh scripts/hermes-sandbox.sh verify",
+    "hermes:sandbox:undo": "sh scripts/hermes-sandbox.sh undo",
+    "hermes:sandbox:delete": "sh scripts/hermes-sandbox.sh delete",
+    "hermes:sandbox:mount": "sh scripts/hermes-sandbox.sh mount",
+    "hermes:sandbox:clone": "sh scripts/hermes-sandbox.sh clone"
   },
   "keywords": [],
   "author": "",

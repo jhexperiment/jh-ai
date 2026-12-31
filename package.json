@@ -91,6 +91,7 @@
     "hermes:agent:delete-profile": "sh scripts/hermes-agent.sh delete-profile",
     "hermes:backup": "sh scripts/hermes-backup.sh backup",
     "hermes:profile:export": "sh scripts/hermes-backup.sh export",
+    "hermes:audit": "sh scripts/hermes-audit.sh",
     "hermes:sandbox:create": "sh scripts/hermes-sandbox.sh create",
     "hermes:sandbox:firewall": "sh scripts/hermes-sandbox.sh firewall",
     "hermes:sandbox:key": "sh scripts/hermes-sandbox.sh key",

@@ -55,6 +55,7 @@ Use this folder instead of a Git worktree. A worktree contains only committed fi
 | See all cards | `docker exec -u hermes hermes hermes kanban list` |
 | Read a card | `docker exec -u hermes hermes hermes kanban show CARD_ID` |
 | Read the engineer's log | `docker exec -u hermes hermes hermes kanban log CARD_ID` |
+| [Audit](Audit.md) what it did | `pnpm hermes:audit hermes -p hermes-engineer` |
 | Release a blocked card | `docker exec -u hermes hermes hermes kanban unblock CARD_ID` |
 | Chat with the engineer directly | `docker exec -it -u hermes hermes hermes -p hermes-engineer` |
 | Change its model | `docker exec -it -u hermes hermes hermes -p hermes-engineer model` |

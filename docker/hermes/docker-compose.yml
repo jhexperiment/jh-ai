@@ -26,8 +26,16 @@ services:
     ports:
       - "127.0.0.1:8642:8642"
       - "127.0.0.1:9120:9120"
+    environment:
+      <<: *hermes-env
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/jh-ai
     volumes:
       - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}:/opt/data
+      - type: bind
+        source: ${HOME}/Projects/jh-ai
+        target: /workspace/jh-ai
+        bind:
+          create_host_path: false
     networks: [hermes]
 
   modulo:

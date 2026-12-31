@@ -66,6 +66,7 @@
     "hermes:data:wipe": "sh scripts/hermes.sh data-wipe",
     "hermes:stats": "sh scripts/hermes.sh stats",
     "hermes:image:version": "sh scripts/hermes.sh image-version",
+    "hermes:agent:list": "sh scripts/hermes-agent.sh list",
     "hermes:agent:create": "sh scripts/hermes-agent.sh create",
     "hermes:agent:move": "sh scripts/hermes-agent.sh move",
     "hermes:agent:setup": "sh scripts/hermes-agent.sh setup",

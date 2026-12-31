@@ -30,6 +30,27 @@ if [ "${1:-}" = "--" ]; then
   shift
 fi
 
+# List every agent defined in Compose. This is the only command without a name.
+if [ "$cmd" = list ]; then
+  config=$(compose config --format json) || die "Could not read docker/hermes/docker-compose.yml."
+  states=$(docker ps -a --format '{{.Names}}={{.State}}') || die "Could not list Docker containers."
+  printf '%s' "$config" | python3 -c '
+import json, sys
+states = dict(line.split("=", 1) for line in sys.argv[1].splitlines())
+rows = [("AGENT", "CONTAINER", "STATE", "API", "WEB UI", "DATA")]
+for name, svc in json.load(sys.stdin)["services"].items():
+    container = svc.get("container_name", "-")
+    ports = {p["target"]: str(p.get("published", "-")) for p in svc.get("ports", [])}
+    data = next((v["source"] for v in svc.get("volumes", []) if v["target"] == "/opt/data"), "-")
+    rows.append((name, container, states.get(container, "not created"),
+                 ports.get(8642, "-"), ports.get(9120, "-"), data))
+widths = [max(map(len, col)) for col in zip(*rows)]
+for row in rows:
+    print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
+' "$states"
+  exit
+fi
+
 AGENT="${1:-}"
 [ -n "$AGENT" ] || die "Usage: scripts/hermes-agent.sh <command> <name> [args]"
 shift
@@ -38,10 +59,21 @@ if [ "${1:-}" = "--" ]; then
 fi
 
 case "$AGENT" in
-  default | hermes) die "'$AGENT' is reserved for the original install. Choose another name." ;;
+  default) die "'default' is reserved. Use 'hermes' for the original install." ;;
   [!a-z0-9]* | *[!a-z0-9_-]*) die "Agent names use lowercase letters, digits, '-' and '_'." ;;
 esac
 [ "${#AGENT}" -le 64 ] || die "Agent names are at most 64 characters."
+
+# The original install may use a named volume or a container from before Compose.
+# hermes.sh handles both, so it owns the commands that depend on them.
+if [ "$AGENT" = hermes ]; then
+  case "$cmd" in
+    create | move | delete-profile | docs-copy)
+      die "'$cmd' does not apply to 'hermes', the original install. Pass an isolated agent's name." ;;
+    start | upgrade | stop | restart | rm) exec sh "$ROOT/scripts/hermes.sh" "$cmd" ;;
+    api) exec sh "$ROOT/scripts/hermes.sh" api-start ;;
+  esac
+fi
 
 PROFILE="$SOURCE_DATA/profiles/$AGENT"
 

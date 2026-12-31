@@ -2,7 +2,7 @@
 
 This guide creates a new Hermes profile and runs it in a separate container. A profile on its own only separates Hermes state such as config, memory, and sessions. The separate container and data directory are what isolate it.
 
-Run the `pnpm hermes:agent:*` commands from the repository root and pass the agent name after each one. Each agent is a service in `docker/hermes/docker-compose.yml`, and the scripts read its container name, data directory, and ports from that file. The examples use `modulo`, which is already defined there.
+Run the `pnpm hermes:agent:*` commands from the repository root and pass the agent name after each one, except `pnpm hermes:agent:list`, which takes no name. Each agent is a service in `docker/hermes/docker-compose.yml`, and the scripts read its container name, data directory, and ports from that file. The examples use `modulo`, which is already defined there.
 
 For an agent named `modulo`, the scripts use:
 
@@ -278,6 +278,8 @@ docker exec -it hermes hermes profile delete modulo
 
 Use the `pnpm hermes:agent:*` scripts for the new container. The original `pnpm hermes:*` scripts target only the `hermes` service.
 
+The `pnpm hermes:agent:*` scripts also accept `hermes` for the original install, for example `pnpm hermes:agent:restart hermes`. The exceptions are `create`, `move`, `delete-profile`, and `docs:copy`, which only apply to isolated agents.
+
 To run any other Hermes command in the new container, pass it after the agent name:
 
 ```sh
@@ -307,6 +309,7 @@ Then start the container as in step 3. To use Cursor models, install `cursor-pro
 
 | Script | What it does |
 | --- | --- |
+| `pnpm hermes:agent:list` | List all agents, including the original `hermes`, with their state, ports, and data directory |
 | `pnpm hermes:agent:create <name> [options]` | Create the profile in the original `hermes` container |
 | `pnpm hermes:agent:move <name>` | Copy the profile into its own data directory |
 | `pnpm hermes:agent:setup <name>` | Run interactive setup against the agent's data directory |

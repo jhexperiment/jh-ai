@@ -108,7 +108,7 @@ for vol in svc.get("volumes", []):
         print(source + "\t" + target)
 ' "$AGENT" "$DEDICATED_PROFILE") || {
   case $? in
-    3) die "No '$AGENT' service in docker/hermes/docker-compose.yml. Add one first (see docs/Hermes Agent/Agents.md)." ;;
+    3) die "No '$AGENT' service in docker/hermes/docker-compose.yml. Add one first (see docs/Hermes Agent/Docker.md)." ;;
     4) die "Service '$AGENT' needs a container_name." ;;
     5) die "A sandbox for profile '$PROFILE' would clash with another agent's sandbox name. Rename the profile, or give it its own container." ;;
     *) die "Could not read docker/hermes/docker-compose.yml." ;;

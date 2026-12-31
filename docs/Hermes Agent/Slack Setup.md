@@ -1,6 +1,6 @@
 # Connect a Hermes Agent to Slack
 
-This guide creates a Slack app for a Hermes agent and connects the two. It covers the original `hermes` install and the isolated agents described in [Agents](Agents.md). Create a separate Slack app for each agent.
+This guide creates a Slack app for a Hermes agent and connects the two. It covers the original `hermes` install and the isolated agents described in [Docker](Docker.md). Create a separate Slack app for each agent.
 
 Run the commands below from the repository root. The agent examples use `modulo`. Replace it with your agent's name.
 

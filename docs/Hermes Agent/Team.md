@@ -57,11 +57,11 @@ The profiles do not chat with each other. Everything the next role needs has to 
 
 Other agents, such as `hermes` and `tidy-little-nest`, have their own containers and boards. They cannot see this team's cards.
 
-Profiles in one container are not isolated from each other. Assume any of them could read the others' keys. Give an agent with sensitive access [its own container](Agents.md) instead.
+Profiles in one container are not isolated from each other. Assume any of them could read the others' keys. Give an agent with sensitive access [its own container](Docker.md) instead.
 
 ## Before you start
 
-- **Agent:** `modulo` runs in its own container and answers in Slack. See [Agents](Agents.md) and [Slack Setup](Slack%20Setup.md).
+- **Agent:** `modulo` runs in its own container and answers in Slack. See [Docker](Docker.md) and [Slack Setup](Slack%20Setup.md).
 - **Project:** it is mounted at `/workspace/AI-modulo-canton-app` and has at least one commit.
 - **Sandbox (recommended):** set it up for `modulo` before creating the profiles, so they copy its settings. See [Run commands in a sandbox VM](Installation.md#optional-run-commands-in-a-sandbox-vm).
 

@@ -308,7 +308,7 @@ See [Slack Setup](Slack%20Setup.md) to create the Slack app, save its tokens, an
 
 ## Docker Compose
 
-`docker/hermes/docker-compose.yml` defines one service per Hermes agent. Each service uses the published image, keeps the default entrypoint, and mounts its own data directory at `/opt/data`. The `pnpm hermes:*` scripts act only on the `hermes` service. See [Agents](Agents.md) for additional isolated agents.
+`docker/hermes/docker-compose.yml` defines one service per Hermes agent. Each service uses the published image, keeps the default entrypoint, and mounts its own data directory at `/opt/data`. The `pnpm hermes:*` scripts act only on the `hermes` service. See [Docker](Docker.md) for additional isolated agents.
 
 ```yaml
 name: hermes
@@ -413,7 +413,7 @@ Keep the image entrypoint. Overriding `entrypoint:` skips s6-overlay, which owns
 
 The `modulo` service bind-mounts a host project into the container. Use this procedure to move that checkout from `~/Projects/modulo-canton-app-hermes` to `~/Projects/AI-modulo-canton-app`. Keep the host folder name and the container path the same, as the `tidy-little-nest` service already does.
 
-See [Agents](Agents.md) for the `modulo` container and [Skills](Skills.md) for the project skill directory.
+See [Docker](Docker.md) for the `modulo` container and [Skills](Skills.md) for the project skill directory.
 
 ### 1. Stop the agent
 
@@ -542,9 +542,9 @@ Name the sandbox for any new agent `hermes-sandbox-<name>`. The Linux user is `a
 
 ### Path A: New agent
 
-1. Follow steps 0 to 3 in [Agents](Agents.md), or its [empty directory alternative](Agents.md#alternative-start-from-an-empty-directory). Do not connect Slack yet.
+1. Follow steps 0 to 3 in [Docker](Docker.md), or its [empty directory alternative](Docker.md#alternative-start-from-an-empty-directory). Do not connect Slack yet.
 2. Follow the [sandbox steps](#sandbox-steps) below.
-3. Finish the remaining steps in [Agents](Agents.md), including [Slack](Slack%20Setup.md).
+3. Finish the remaining steps in [Docker](Docker.md), including [Slack](Slack%20Setup.md).
 
 If you created the profile with `--clone`, it may have copied another agent's sandbox settings. Step 5 replaces them.
 
@@ -906,7 +906,7 @@ HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/dock
 docker compose -f docker/hermes/docker-compose.yml restart modulo
 ```
 
-The profile's keys, including its SSH key, still sit in the shared container, where a compromised plugin or MCP server in another profile could read them. For full separation, [move the profile to its own container](Agents.md).
+The profile's keys, including its SSH key, still sit in the shared container, where a compromised plugin or MCP server in another profile could read them. For full separation, [move the profile to its own container](Docker.md).
 
 ### Undo the sandbox
 

@@ -39,9 +39,9 @@ Without `-t`, Ctrl-C ends `docker exec` on the Mac, but the command keeps runnin
 
 ## Kanban runs
 
-### An unattended run cannot edit `Agents.md`
+### An unattended run cannot edit a file named `Agents.md`
 
-Hermes v1.1.2 asks for approval before writing to instruction files such as `AGENTS.md`, `CLAUDE.md`, and `SOUL.md`. It ignores case, so our [Agents](Agents.md) guide counts as one. A Kanban run has nobody to approve the write, so it is refused. Leave edits to that guide to J H or an attended chat.
+Hermes v1.1.2 asks for approval before writing to instruction files such as `AGENTS.md`, `CLAUDE.md`, and `SOUL.md`. It ignores case, so a guide named `Agents.md` counts as one. A Kanban run has nobody to approve the write, so it is refused. Our [Docker](Docker.md) guide had that name until 2026-12-31. Avoid these names for ordinary docs.
 
 - **Checked:** `tools/builtin/files/guards.py` and a refused edit during a card, 2026-12-31.
 

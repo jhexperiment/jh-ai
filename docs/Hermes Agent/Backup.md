@@ -268,7 +268,7 @@ To undo one setting, look it up in the history and change it with `pnpm hermes:a
 
 To rebuild an agent when there is no full backup:
 
-1. Create it and add its provider keys. Follow the [empty directory steps](Agents.md#alternative-start-from-an-empty-directory).
+1. Create it and add its provider keys. Follow the [empty directory steps](Docker.md#alternative-start-from-an-empty-directory).
 2. Stop it and copy the files in. For a profile of the original install, the target is `~/Projects/AI/.hermes/profiles/<name>/`.
 
    ```sh

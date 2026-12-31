@@ -99,7 +99,7 @@ for other, o in services.items():
 print(svc["container_name"], port(8642), port(9120), path, sep="\t")
 ' "$AGENT") || {
   case $? in
-    3) die "No '$AGENT' service in docker/hermes/docker-compose.yml. Add one first (see docs/Hermes Agent/Agents.md)." ;;
+    3) die "No '$AGENT' service in docker/hermes/docker-compose.yml. Add one first (see docs/Hermes Agent/Docker.md)." ;;
     4) die "Service '$AGENT' needs a container_name and a bind mount at /opt/data." ;;
     5) die "Service '$AGENT' shares a container name, data directory, or network with another service." ;;
     *) die "Could not read docker/hermes/docker-compose.yml." ;;

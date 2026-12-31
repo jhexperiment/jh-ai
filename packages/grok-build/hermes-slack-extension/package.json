@@ -1,0 +1,152 @@
+{
+  "name": "hermes-slack",
+  "displayName": "Hermes Slack",
+  "description": "Drop files and code selections into a Hermes Slack thread from the IDE.",
+  "version": "0.1.0",
+  "publisher": "jh-ai",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "commonjs",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": true
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "hermesSlack.setToken",
+        "title": "Set Slack User Token",
+        "category": "Hermes Slack"
+      },
+      {
+        "command": "hermesSlack.removeToken",
+        "title": "Remove Slack User Token",
+        "category": "Hermes Slack"
+      },
+      {
+        "command": "hermesSlack.setThread",
+        "title": "Set Slack Thread",
+        "category": "Hermes Slack",
+        "icon": "$(link)"
+      },
+      {
+        "command": "hermesSlack.openThread",
+        "title": "Open Thread in Slack",
+        "category": "Hermes Slack",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "hermesSlack.addFiles",
+        "title": "Add to Hermes Slack Message",
+        "category": "Hermes Slack"
+      },
+      {
+        "command": "hermesSlack.addSelection",
+        "title": "Add Selection to Hermes Slack Message",
+        "category": "Hermes Slack"
+      },
+      {
+        "command": "hermesSlack.remove",
+        "title": "Remove Attachment",
+        "category": "Hermes Slack",
+        "icon": "$(close)"
+      },
+      {
+        "command": "hermesSlack.clear",
+        "title": "Clear Attachments",
+        "category": "Hermes Slack",
+        "icon": "$(clear-all)"
+      }
+    ],
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "hermesSlack",
+          "title": "Hermes Slack",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "hermesSlack": [
+        {
+          "id": "hermesSlack.attachments",
+          "name": "Attachments"
+        },
+        {
+          "id": "hermesSlack.composer",
+          "name": "Message",
+          "type": "webview"
+        }
+      ]
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "hermesSlack.remove",
+          "when": "false"
+        },
+        {
+          "command": "hermesSlack.addFiles",
+          "when": "false"
+        },
+        {
+          "command": "hermesSlack.addSelection",
+          "when": "editorHasSelection"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "hermesSlack.addFiles",
+          "when": "!explorerResourceIsFolder",
+          "group": "7_modification@9"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "hermesSlack.addSelection",
+          "when": "editorHasSelection",
+          "group": "9_cutcopypaste@9"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "hermesSlack.clear",
+          "when": "view == hermesSlack.attachments",
+          "group": "navigation"
+        },
+        {
+          "command": "hermesSlack.setThread",
+          "when": "view == hermesSlack.composer",
+          "group": "navigation@1"
+        },
+        {
+          "command": "hermesSlack.openThread",
+          "when": "view == hermesSlack.composer",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "hermesSlack.remove",
+          "when": "view == hermesSlack.attachments && viewItem == attachment",
+          "group": "inline"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --skip-license --out hermes-slack.vsix"
+  }
+}

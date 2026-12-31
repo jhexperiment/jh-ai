@@ -1,0 +1,5 @@
+.gitignore
+test/**
+hermes-plugin/**
+*.vsix
+slack-app-manifest.json

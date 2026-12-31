@@ -1,0 +1,4 @@
+name: slack-ide-posts
+kind: standalone
+version: "1.0.0"
+description: Accepts Slack messages that people in api_human_users post through another app with their own user token.

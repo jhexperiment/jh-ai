@@ -17,6 +17,25 @@ Official references:
 - [Profiles](https://hermesagent.com/docs/user-guide/profiles)
 - [Docker setup](https://hermesagent.com/docs/user-guide/docker#when-you-do-want-a-separate-container)
 
+## Contents
+
+- [0. Define the service](#0-define-the-service)
+- [1. Create the profile](#1-create-the-profile)
+- [2. Move it to its own directory](#2-move-it-to-its-own-directory)
+- [3. Start the isolated container](#3-start-the-isolated-container)
+- [4. Restore what the profile borrowed from the original install](#4-restore-what-the-profile-borrowed-from-the-original-install)
+- [Optional: Add another provider](#optional-add-another-provider)
+  - [Switch to the new provider](#switch-to-the-new-provider)
+  - [Use it as a fallback](#use-it-as-a-fallback)
+  - [Remove a provider](#remove-a-provider)
+- [Optional: Web UI](#optional-web-ui)
+- [Optional: OpenAI-compatible API](#optional-openai-compatible-api)
+- [Optional: Slack](#optional-slack)
+- [5. Remove the original copy](#5-remove-the-original-copy)
+- [Managing the new container](#managing-the-new-container)
+- [Alternative: start from an empty directory](#alternative-start-from-an-empty-directory)
+- [pnpm script reference](#pnpm-script-reference)
+
 ## 0. Define the service
 
 To add another agent, add a service and a matching network to `docker/hermes/docker-compose.yml` with unused host ports:
@@ -149,6 +168,56 @@ If you used `--clone`, check these copied settings:
 
 - The `hermes-docs` MCP server points to `/opt/data/hermes-docs-mcp/`. Copy that folder with `pnpm hermes:agent:docs:copy modulo`, or remove the MCP entry with `pnpm hermes:agent:docs:remove modulo`.
 - The dashboard login and session secret match the original install. Set a new password with `pnpm hermes:agent:webapp modulo`.
+
+## Optional: Add another provider
+
+An agent can hold credentials for several providers at once. Credentials added here stay in this agent's data directory, so other agents do not get them. This example adds Anthropic next to Cursor:
+
+```sh
+pnpm hermes:agent:cli modulo auth add anthropic --type api-key
+pnpm hermes:agent:cli modulo auth list
+```
+
+This runs:
+
+```sh
+docker exec -it hermes-modulo hermes auth add anthropic --type api-key
+docker exec -it hermes-modulo hermes auth list
+```
+
+The first command prompts for the key, which keeps it out of your shell history. It does not change the agent's default model. For another provider, replace `anthropic` with its ID, such as `openrouter`. The [provider docs](https://hermesagent.com/docs/integrations/providers) list the IDs and which providers support a subscription login instead of a key.
+
+### Switch to the new provider
+
+To change the default provider and model, use the model wizard, then start a new chat session:
+
+```sh
+pnpm hermes:agent:model modulo
+```
+
+The wizard can also set up a provider you have not added yet, including a custom OpenAI-compatible endpoint. For a model server running on your Mac, use `host.docker.internal` instead of `localhost` in the URL, for example `http://host.docker.internal:11434/v1` for Ollama.
+
+Inside a chat, `/model` switches between providers that are already set up. The change applies to that session unless you add `--global`.
+
+### Use it as a fallback
+
+To keep the current default and use the new provider only when the default fails, for example on a rate limit or an outage:
+
+```sh
+pnpm hermes:agent:cli modulo fallback add
+pnpm hermes:agent:cli modulo fallback check
+pnpm hermes:agent:restart modulo
+```
+
+`fallback add` opens the same picker as the model wizard. Run it again to add more fallbacks, which are tried in order. `fallback check` confirms that each one is usable.
+
+### Remove a provider
+
+If the provider is the current default or a fallback, choose another default or run `fallback remove` first. Then remove its credential by the number shown in `auth list`:
+
+```sh
+pnpm hermes:agent:cli modulo auth remove anthropic 1
+```
 
 ## Optional: Web UI
 

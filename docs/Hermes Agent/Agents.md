@@ -189,12 +189,7 @@ To reuse a key, set `API_SERVER_KEY` before running the script.
 
 ## Optional: Slack
 
-Create a separate Slack app for this agent and add its tokens to `~/Projects/AI/.hermes-modulo/.env`. Follow the [Slack steps](Installation.md#optional-slack) in the installation guide, using the agent scripts:
-
-```sh
-pnpm hermes:agent:slack:manifest modulo
-pnpm hermes:agent:restart modulo
-```
+Each agent needs its own Slack app. See [Slack Setup](Slack%20Setup.md).
 
 ## 5. Remove the original copy
 
@@ -263,5 +258,5 @@ Then start the container as in step 3. To use Cursor models, install `cursor-pro
 | `pnpm hermes:agent:docs:remove <name>` | Remove the `hermes-docs` MCP entry |
 | `pnpm hermes:agent:webapp <name>` | Enable the Web UI, set its password, and restart |
 | `pnpm hermes:agent:api <name>` | Enable the API server with a new key and restart |
-| `pnpm hermes:agent:slack:manifest <name>` | Write the Slack app manifest |
+| `pnpm hermes:agent:slack:manifest <name>` | Write the Slack app manifest with the bot named "Hermes". To use another name, see [Slack Setup](Slack%20Setup.md#isolated-agent) |
 | `pnpm hermes:agent:delete-profile <name>` | Delete the leftover profile from the original install |

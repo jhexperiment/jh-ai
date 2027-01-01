@@ -58,6 +58,18 @@ Its proxy does not support WebSockets or clients that only speak HTTP/2. Infisic
 
 - **Checked:** Infisical's docs, 2027-01-01. Not run.
 
+## MCP servers
+
+### Limiting the tools of an MCP server
+
+Setup steps for Git are in [Git Access](Git%20Access.md).
+
+- `hermes mcp test` lists every tool the server offers and ignores `tools.include`. `hermes mcp list` shows how many are selected.
+- Answering `Y` in `hermes mcp add` enables every tool. To avoid that, set `tools.include` with `hermes config set` before `command`. It accepts a JSON list.
+- `tools.include` does not cover `list_resources` and `read_resource`. Turn them off with `tools.resources false`.
+- `mcp-server-git` 2026.12.25 does not run commit hooks in `git_commit`.
+- **Checked:** the v1.1.2 source with a throwaway data directory and a scratch repository, 2027-01-01. Not run in the real container.
+
 ## OrbStack VM files
 
 Setup steps are in [VM files](Installation.md#vm-files).

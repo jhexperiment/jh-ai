@@ -2,6 +2,8 @@
 
 Gives a Hermes agent git access to only the repositories you choose, using one-hour tokens and its own bot identity. The agent pushes branches and opens pull requests; a human merges.
 
+For `hermes-engineer` and `hermes-reviewer` on `jh-ai`, use the setup in [Git Access](Git%20Access.md#github-setup) instead. It uses two Apps with fewer permissions.
+
 ## 1. Register the app
 
 Go to **Settings → Developer settings → GitHub Apps → New GitHub App**. If an organization owns the repos, start from that organization's settings.

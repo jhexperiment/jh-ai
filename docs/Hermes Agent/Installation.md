@@ -900,7 +900,7 @@ The block covers every `.git` of the project in the sandbox with something empty
 
 **What it does not cover:**
 
-- **Git in the sandbox.** Git does not work in that project there while the block is on. Commit from your Mac.
+- **Git in the sandbox.** Git does not work in that project there while the block is on. Commit from your Mac, or give the agent chosen Git actions through [Git Access](Git%20Access.md).
 - **Other files that run on your Mac.** The agent can still edit `package.json`, `scripts/` and the rest of the project. Review `git diff` before you run anything. Only a clone closes this.
 - **A new `.git` in another folder.** The agent can still create one. Git on your Mac uses it only if something runs Git in that folder, but some editors scan subfolders for repositories by themselves. `check` reports it but cannot prevent it.
 - **The Hermes container.** It has its own mount of the project, where plugins, `browser_exec` and local MCP servers run.

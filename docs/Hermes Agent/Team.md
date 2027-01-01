@@ -300,7 +300,7 @@ Do not use `pnpm hermes:agent:delete-profile` here. It deletes profiles from the
 
 | Problem | What to do |
 | --- | --- |
-| A card stays in `ready` | Check that the container is running, the assignee is listed by `kanban assignees`, and another card is not using the limit. |
+| A card stays in `ready` | Check that the container is running, the assignee is listed by `kanban assignees` and in `kanban.dispatch_profiles` if [you set it](Installation.md#keep-new-profiles-off-kanban), and another card is not using the limit. |
 | A card is blocked as soon as it starts | Run `kanban show CARD_ID` and read the last error. For worktree errors, check that the project path is a Git repository with a commit. |
 | `dev` cannot find the project | The card has a temporary workspace. Create it again with `--workspace worktree:/workspace/AI-modulo-canton-app`. |
 | The worktree is missing in the sandbox | Mount the project at the same path as in the container. A clone does not work with this setup. |

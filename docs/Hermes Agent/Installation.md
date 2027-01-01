@@ -31,6 +31,9 @@ Official references:
   - [Sandbox steps](#sandbox-steps)
   - [Give the sandbox a project](#give-the-sandbox-a-project)
   - [Profiles in the original container](#profiles-in-the-original-container)
+    - [Create a locked profile](#create-a-locked-profile)
+    - [Keep new profiles off Kanban](#keep-new-profiles-off-kanban)
+    - [Sandbox a profile](#sandbox-a-profile)
   - [Undo the sandbox](#undo-the-sandbox)
 - [Optional: Web UI](#optional-web-ui)
 - [Optional: OpenAI-compatible API](#optional-openai-compatible-api)
@@ -792,6 +795,49 @@ Install `git` from the sandbox's root shell, then have the agent clone the repos
 
 A profile such as `3d-printing` has its own terminal settings, so it needs its own sandbox even though it shares the `hermes` container. Sandboxing `hermes` does not sandbox its profiles.
 
+#### Create a locked profile
+
+A new profile is live as soon as it exists. It can also copy the SSH settings of `default`, so its commands may run in that agent's sandbox. Create it locked instead:
+
+```sh
+pnpm hermes:profile:create hermes -p 3d-printing
+```
+
+This runs:
+
+```sh
+docker exec hermes sh -c '
+  hermes profile create 3d-printing --no-alias &&
+  hermes -p 3d-printing config set TERMINAL_SSH_HOST not-ready.invalid &&
+  hermes -p 3d-printing config set TERMINAL_SSH_USER agent &&
+  hermes -p 3d-printing config set terminal.backend ssh'
+docker exec hermes hermes -p 3d-printing config get terminal.backend
+docker exec hermes hermes -p 3d-printing config get TERMINAL_SSH_HOST
+```
+
+`not-ready.invalid` can never resolve, so terminal, file, and `execute_code` calls fail with an SSH error instead of running in the container. `pnpm hermes:sandbox:switch` in the [steps below](#sandbox-a-profile) replaces it with the real sandbox, which removes the lock. Do not use `pnpm hermes:sandbox:undo` on a locked profile: it sends its commands to the container.
+
+Until `pnpm hermes:sandbox:verify` passes, do not give the profile Slack tokens, channel routes, scheduled jobs, or Kanban cards. The lock does not stop it from chatting, and `browser_exec`, plugins, and local MCP servers still run in the container.
+
+#### Keep new profiles off Kanban
+
+By default, the gateway starts any existing profile that has a card. To allow only the profiles you list, set this once on `default`:
+
+```sh
+docker exec hermes hermes config set kanban.dispatch_profiles "default,hermes-engineer"
+docker exec hermes hermes kanban diagnostics
+```
+
+List every profile that takes cards. Cards for any other profile stay in `ready`. The second command prints the list in use.
+
+After a new profile passes `pnpm hermes:sandbox:verify`, run `config set` again with its name added. The command replaces the whole list. To allow every profile again:
+
+```sh
+docker exec hermes hermes config unset kanban.dispatch_profiles
+```
+
+#### Sandbox a profile
+
 Pass the parent agent and `-p` with the profile name:
 
 ```sh
@@ -1273,6 +1319,7 @@ docker compose -f docker/hermes/docker-compose.yml restart hermes
 | `pnpm hermes:data:wipe` | Reset `~/Projects/AI/.hermes` |
 | `pnpm hermes:stats` | `docker stats hermes` |
 | `pnpm hermes:image:version` | `docker run --rm nousresearch/hermes-agent:latest --version` |
+| `pnpm hermes:profile:create <name> -p <profile>` | Create a profile whose commands fail until it is switched to a sandbox |
 | `pnpm hermes:sandbox:create <name>` | Create the agent's isolated OrbStack sandbox and its firewall |
 | `pnpm hermes:sandbox:firewall <name>` | Add or repair the firewall in an existing sandbox |
 | `pnpm hermes:sandbox:key <name>` | Create or reuse the sandbox SSH key in the agent container |

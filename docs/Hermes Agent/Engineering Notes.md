@@ -37,7 +37,28 @@ Without `-t`, Ctrl-C ends `docker exec` on the Mac, but the command keeps runnin
 
 - **Checked:** general Docker behavior, simulated with a stand-in for `docker` on 2026-12-31. Not tested with real Docker.
 
+## Profiles and sandboxes
+
+### A new profile can inherit the sandbox of `default`
+
+`hermes profile create` without `--clone` copies `TERMINAL_ENV` and the `TERMINAL_SSH_*` settings from the `.env` of `default`. If `default` is sandboxed, the new profile's commands go to that same sandbox, even though `config get terminal.backend` prints `local`.
+
+- **Do instead:** create it with `pnpm hermes:profile:create`. See [Create a locked profile](Installation.md#create-a-locked-profile).
+- **Checked:** ran the v1.1.2 source with a throwaway data directory, 2027-01-01.
+
+### A failed SSH backend does not fall back to a local shell
+
+With `terminal.backend ssh` and a host that does not resolve, `terminal`, `read_file`, `write_file`, `search_files`, and `execute_code` all return an SSH error.
+
+- **Checked:** called each tool under such a profile in the v1.1.2 source, with a `local` profile as the control, 2027-01-01. Not run in the real container.
+
 ## Kanban runs
+
+### `kanban.dispatch_profiles` limits which profiles get cards
+
+Cards for unlisted profiles are skipped and stay in `ready`. A key that is present but empty allows no profiles. Only removing the key allows all of them.
+
+- **Checked:** `hermes kanban dispatch --dry-run` with and without the key in the v1.1.2 source, 2027-01-01.
 
 ### An unattended run cannot edit a file named `Agents.md`
 

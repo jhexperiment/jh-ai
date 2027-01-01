@@ -8,6 +8,7 @@ cd "$ROOT"
 COMPOSE_FILE="$ROOT/docker/hermes/docker-compose.yml"
 SANDBOX_USER=agent
 SANDBOX_HOME=/home/agent
+LOCK_HOST=not-ready.invalid
 
 HERMES_UID=$(id -u)
 HERMES_GID=$(id -g)
@@ -405,6 +406,27 @@ setup_firewall() {
 }
 
 case "$cmd" in
+  # A new profile is live at once and can copy the parent's sandbox settings, so
+  # lock it in the same container command. The reserved .invalid host never
+  # resolves, and Hermes does not fall back to a local shell when SSH fails.
+  profile-create)
+    [ -n "$PROFILE" ] || die "Usage: pnpm hermes:profile:create <agent> -p <profile>"
+    [ "$SHARED" = 0 ] || die "Create the profile without --shared, then run: pnpm hermes:sandbox:switch $AGENT -p $PROFILE --shared"
+    require_running
+    docker exec "$CONTAINER" sh -c '
+      hermes profile create "$1" --no-alias || exit 1
+      hermes -p "$1" config set TERMINAL_SSH_HOST "$2" &&
+        hermes -p "$1" config set TERMINAL_SSH_USER "$3" &&
+        hermes -p "$1" config set terminal.backend ssh || exit 2
+    ' sh "$PROFILE" "$LOCK_HOST" "$SANDBOX_USER" </dev/null || {
+      [ $? -ne 2 ] || die "Profile $PROFILE was created but NOT locked. Delete it: docker exec -it $CONTAINER hermes profile delete $PROFILE"
+      die "Could not create profile $PROFILE."
+    }
+    expect_config terminal.backend ssh
+    expect_config TERMINAL_SSH_HOST "$LOCK_HOST"
+    echo "Created $PROFILE in $CONTAINER. Its commands are locked until you run hermes:sandbox:switch."
+    echo "Next: pnpm hermes:sandbox:create $AGENT -p $PROFILE"
+    ;;
   create)
     if [ "$SHARED" = 1 ]; then
       die "Create the agent sandbox instead: pnpm hermes:sandbox:create $AGENT"

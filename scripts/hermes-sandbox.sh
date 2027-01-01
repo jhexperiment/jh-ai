@@ -82,6 +82,7 @@ if [ "$SHARED" = 1 ]; then
 else
   DEDICATED_PROFILE=$PROFILE
 fi
+shared_args="${PROFILE:+ -p $PROFILE}$shared_flag"
 
 # Read this agent's container name and workspace mounts from Compose.
 settings=$(docker compose -f "$COMPOSE_FILE" config --format json | python3 -c '
@@ -423,6 +424,276 @@ setup_firewall() {
   echo "Firewall on: $SANDBOX can reach the internet but not your Mac or local networks."
 }
 
+# A project mounted from the Mac shares its .git, where an agent could plant a hook
+# that later runs on the Mac. This service covers .git with an empty, read-only
+# folder. It runs before cron and user services, and SSH does not start without it.
+GIT_BLOCK=hermes-sandbox-git-block
+
+git_targets() {
+  if [ "$AUTO_MOUNT" = 1 ]; then
+    printf '%s\n' "$MOUNTS" | cut -f 2 | sed '/^$/d'
+  fi
+}
+
+require_git_targets() {
+  [ -n "$(git_targets)" ] ||
+    die "No project mounts for $AGENT${PROFILE:+ -p $PROFILE} in $SANDBOX, so there is no .git to block. Dedicated profile sandboxes and --no-mount have none."
+}
+
+git_block_installed() {
+  sandbox_root "test -e /etc/systemd/system/$GIT_BLOCK.service"
+}
+
+# Print "<state><tab><project>" for each project. States: local (not from the Mac),
+# absent, no-git, or mac. Anything not on the sandbox's own disk counts as the Mac.
+git_project_states() {
+  git_targets | orb -m "$SANDBOX" -u root sh -c '
+    while IFS= read -r target; do
+      if [ ! -d "$target" ]; then state=absent
+      elif [ "$(findmnt -n -o TARGET -T "$target")" = / ]; then state=local
+      elif [ -L "$target/.git" ] || [ ! -d "$target/.git" ]; then state=no-git
+      else state=mac
+      fi
+      printf "%s\t%s\n" "$state" "$target"
+    done
+  '
+}
+
+# Test as the agent, without writing: a failed block would expose the real .git.
+git_agent_states() {
+  orb -m "$SANDBOX" -u "$SANDBOX_USER" sh -c '
+    while IFS= read -r target; do
+      git="$target/.git"
+      if ls -A "$git" >/dev/null 2>&1 || [ -r "$git" ] || [ -w "$git" ] || [ -x "$git" ]; then state=open
+      elif [ -d "$git" ]; then state=blocked
+      else state=missing
+      fi
+      printf "%s\t%s\n" "$state" "$target"
+    done
+  '
+}
+
+# Takes projects on stdin. Succeeds only if the agent is kept out of every .git.
+git_agent_blocked() {
+  wanted=$(cat)
+  [ -n "$wanted" ] || return 1
+  states=$(printf '%s\n' "$wanted" | git_agent_states) || states=""
+  blocked=0
+  while IFS= read -r target; do
+    if printf '%s\n' "$states" | grep -qxF -- "blocked$(printf '\t')$target"; then
+      echo "blocked $target/.git"
+    else
+      echo "NOT BLOCKED $target/.git" >&2
+      blocked=1
+    fi
+  done <<EOF
+$wanted
+EOF
+  return "$blocked"
+}
+
+# Nothing makes SSH depend on the service yet, so a failure here cannot lock it out.
+install_git_block() {
+  printf '%s\n' "$1" | orb -m "$SANDBOX" -u root sh -c '
+    set -eu
+    name=hermes-sandbox-git-block
+    cat > "/etc/$name.conf"
+    cat > "/usr/local/sbin/$name" <<"HELPER"
+#!/bin/sh
+# Installed by scripts/hermes-sandbox.sh in jh-ai. Usage: start | stop
+LIST=/etc/hermes-sandbox-git-block.conf
+SOURCE=hermes-git-block
+
+covered() {
+  [ "$(stat -f -c %T "$1" 2>/dev/null)" = tmpfs ] && [ "$(stat -c %a "$1")" = 0 ]
+}
+
+failed=0
+case "${1:-}" in
+  start)
+    while IFS= read -r target; do
+      git="$target/.git"
+      # A clone on the sandbox disk needs its own .git and cannot reach the Mac.
+      if [ ! -d "$target" ] || [ "$(findmnt -n -o TARGET -T "$target")" = / ]; then
+        echo "$target is not mounted from the Mac. Skipped."
+        continue
+      fi
+      covered "$git" && continue
+      if [ -L "$git" ] || [ ! -d "$git" ]; then
+        echo "$git is missing or not a directory." >&2
+        failed=1
+        continue
+      fi
+      mount -t tmpfs -o ro,mode=000 "$SOURCE" "$git" && covered "$git" || failed=1
+    done < "$LIST"
+    ;;
+  stop)
+    while IFS= read -r target; do
+      while covered "$target/.git"; do
+        umount "$target/.git" || { failed=1; break; }
+      done
+    done < "$LIST"
+    # A cover follows a .git folder that was renamed on the Mac.
+    for mounted in $(findmnt -rn -S "$SOURCE" -o TARGET); do
+      umount "$(printf "%b" "$mounted")" || failed=1
+    done
+    ;;
+  *)
+    echo "Usage: $0 start|stop" >&2
+    exit 2
+    ;;
+esac
+exit "$failed"
+HELPER
+    chmod 755 "/usr/local/sbin/$name"
+    cat > "/etc/systemd/system/$name.service" <<"UNIT"
+[Unit]
+Description=Hide .git of projects mounted from the Mac
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/hermes-sandbox-git-block start
+ExecStop=/usr/local/sbin/hermes-sandbox-git-block stop
+
+[Install]
+WantedBy=sysinit.target
+UNIT
+    # Replace the hand-made version. Disable it first, so stopping it leaves SSH up.
+    old=hide-jh-ai-git.service
+    if [ -e "/etc/systemd/system/$old" ]; then
+      systemctl disable "$old"
+      systemctl daemon-reload
+      systemctl stop "$old"
+      rm -f "/etc/systemd/system/$old"
+    fi
+    systemctl daemon-reload
+    # SSH connections after a failed start can use up the service start limit.
+    systemctl reset-failed "$name.service" 2>/dev/null || true
+    systemctl start "$name.service"
+    # The service may have been running already, with an older project list.
+    "/usr/local/sbin/$name" start
+  '
+}
+
+# Gate ssh.service only. ssh.socket may still listen, but it can only start
+# ssh.service, so it drops the connection and then fails as well.
+enable_git_block() {
+  orb -m "$SANDBOX" -u root sh -c '
+    set -eu
+    name=hermes-sandbox-git-block
+    mkdir -p /etc/systemd/system/ssh.service.d
+    cat > /etc/systemd/system/ssh.service.d/hermes-git-block.conf <<"DROPIN"
+[Unit]
+Requires=hermes-sandbox-git-block.service
+After=hermes-sandbox-git-block.service
+DROPIN
+    systemctl daemon-reload
+    systemctl enable "$name.service"
+    systemctl reset-failed ssh.service ssh.socket 2>/dev/null || true
+    systemctl start ssh.service
+  ' </dev/null
+}
+
+# Drop the SSH requirement before stopping anything, so SSH stays up.
+remove_git_block() {
+  orb -m "$SANDBOX" -u root sh -c '
+    name=hermes-sandbox-git-block
+    old=hide-jh-ai-git.service
+    failed=0
+    rm -f /etc/systemd/system/ssh.service.d/hermes-git-block.conf || failed=1
+    for unit in "$name.service" "$old"; do
+      [ -e "/etc/systemd/system/$unit" ] || continue
+      systemctl disable "$unit" || failed=1
+    done
+    systemctl daemon-reload || failed=1
+    for unit in "$old" "$name.service"; do
+      [ -e "/etc/systemd/system/$unit" ] || continue
+      systemctl stop "$unit" || failed=1
+    done
+    if [ -x "/usr/local/sbin/$name" ] && [ -e "/etc/$name.conf" ]; then
+      "/usr/local/sbin/$name" stop || failed=1
+    fi
+    rm -f "/etc/systemd/system/$name.service" "/etc/systemd/system/$old" \
+      "/usr/local/sbin/$name" "/etc/$name.conf" || failed=1
+    systemctl daemon-reload || failed=1
+    systemctl reset-failed "$name.service" "$old" ssh.service ssh.socket 2>/dev/null
+    if systemctl cat ssh.service >/dev/null 2>&1; then
+      systemctl start ssh.service || failed=1
+    fi
+    exit "$failed"
+  ' </dev/null
+}
+
+abort_git_block() {
+  echo "$1 Removing the block again." >&2
+  remove_git_block ||
+    die "Could not remove it completely. Before you restart $SANDBOX, run: pnpm hermes:sandbox:git:unblock $AGENT$shared_args"
+  die "The .git folders in $SANDBOX are NOT blocked. SSH does not depend on the block."
+}
+
+# The service must also be active now and required by SSH at the next start.
+git_service_ok() {
+  sandbox_root "
+    for try in 1 2 3 4 5 6 7 8 9 10; do
+      state=\$(systemctl is-active $GIT_BLOCK.service)
+      case \"\$state\" in active|failed) break ;; esac
+      sleep 1
+    done
+    [ \"\$state\" = active ] &&
+      systemctl is-enabled --quiet $GIT_BLOCK.service &&
+      systemctl show ssh.service -p Requires | grep -q $GIT_BLOCK.service"
+}
+
+check_git_block() {
+  if ! git_block_installed; then
+    echo "The .git block is not installed in $SANDBOX." >&2
+    return 1
+  fi
+  result=0
+  if ! git_service_ok; then
+    echo "The $GIT_BLOCK service in $SANDBOX is not running, or SSH does not wait for it." >&2
+    result=1
+  fi
+  projects=$(git_project_states) || return 1
+  printf '%s\n' "$projects" | awk -F '\t' '
+    $1 == "local" || $1 == "absent" { print $2 " is not mounted from your Mac, so it is not blocked" }'
+  on_mac=$(printf '%s\n' "$projects" | awk -F '\t' '$1 == "mac" || $1 == "no-git" { print $2 }')
+  if [ -z "$on_mac" ]; then
+    echo "No project in $SANDBOX is mounted from your Mac." >&2
+    return 1
+  fi
+  printf '%s\n' "$on_mac" | git_agent_blocked || result=1
+  return "$result"
+}
+
+# The block fails at the next start if a listed project has no .git folder, and
+# then SSH stays off. Catch that on the Mac before a restart.
+check_git_before_restart() {
+  git_block_installed || return 0
+  listed=$(orb -m "$SANDBOX" -u root cat "/etc/$GIT_BLOCK.conf" </dev/null) || die "Could not read the .git block settings in $SANDBOX."
+  while IFS=$(printf '\t') read -r source target; do
+    [ -n "$source" ] || continue
+    printf '%s\n' "$listed" | grep -qxF -- "$target" || continue
+    if [ -L "$source/.git" ] || [ ! -d "$source/.git" ]; then
+      die "$source has no .git folder, so the .git block would keep SSH off after a restart. Restore it, or run: pnpm hermes:sandbox:git:unblock $AGENT$shared_args"
+    fi
+  done <<EOF
+$MOUNTS
+EOF
+}
+
+check_git_after_restart() {
+  git_block_installed || return 0
+  # A profile sandbox or --no-mount has no projects to check.
+  [ -n "$(git_targets)" ] || return 0
+  check_git_block ||
+    die "$SANDBOX restarted, but the .git block does not cover every mounted project. Run: pnpm hermes:sandbox:git:block $AGENT$shared_args"
+}
+
 case "$cmd" in
   # A new profile is live at once and can copy the parent's sandbox settings, so
   # lock it in the same container command. The reserved .invalid host never
@@ -491,7 +762,9 @@ EOF
   firewall)
     require_machine
     wait_machine
+    check_git_before_restart
     setup_firewall
+    check_git_after_restart
     ;;
   key)
     require_running
@@ -606,14 +879,21 @@ EOF
     done <<EOF
 $MOUNTS
 EOF
+    wait_machine
+    check_git_before_restart
     orb config set "machine.$SANDBOX.mounts" "$value"
     orb restart "$SANDBOX"
     wait_machine
     echo "Mounted $value in $SANDBOX"
+    check_git_after_restart
     ;;
   clone)
     require_machine
     [ -n "$MOUNTS" ] || die "No project path for $AGENT in docker/hermes/docker-compose.yml."
+    wait_machine
+    if git_block_installed && git_project_states | grep -q "^mac"; then
+      die "The project in $SANDBOX is mounted from your Mac and its .git is blocked. Clone only into a sandbox without mounts."
+    fi
     while IFS=$(printf '\t') read -r source target; do
       [ -n "$target" ] || continue
       orb -m "$SANDBOX" -u root install -d -o "$SANDBOX_USER" -g "$SANDBOX_USER" "$target"
@@ -621,6 +901,46 @@ EOF
     done <<EOF
 $MOUNTS
 EOF
+    ;;
+  git-block)
+    require_git_targets
+    require_machine
+    wait_machine
+    sandbox_root "id -u $SANDBOX_USER" || die "$SANDBOX has no '$SANDBOX_USER' user yet. Run: pnpm hermes:sandbox:user $AGENT${PROFILE:+ -p $PROFILE}"
+    projects=$(git_project_states) || die "Could not read the projects in $SANDBOX. Nothing was changed."
+    to_block=""
+    while IFS=$(printf '\t') read -r state target; do
+      case "$state" in
+        mac) to_block="$to_block$target
+" ;;
+        no-git) die "$target/.git is missing or is not a folder, so it cannot be blocked. Nothing was changed." ;;
+        *) echo "Skipping $target: it is not mounted from your Mac." ;;
+      esac
+    done <<EOF
+$projects
+EOF
+    to_block=${to_block%?}
+    [ -n "$to_block" ] || die "No project in $SANDBOX is mounted from your Mac. A clone needs its own .git, so there is nothing to block. Nothing was changed."
+    install_git_block "$to_block" || abort_git_block "Installing the .git block failed."
+    printf '%s\n' "$to_block" | git_agent_blocked || abort_git_block "The agent can still open .git."
+    enable_git_block || abort_git_block "SSH could not be made to wait for the .git block."
+    echo "The .git block is on in $SANDBOX. Git does not work there for these projects."
+    echo "Programs that were already running may still have .git open. Restart once to end them, then check:"
+    echo "  orb restart $SANDBOX"
+    echo "  pnpm hermes:sandbox:git:check $AGENT$shared_args"
+    ;;
+  git-check)
+    require_git_targets
+    require_machine
+    wait_machine
+    check_git_block || die "The .git block in $SANDBOX is NOT fully working. Run: pnpm hermes:sandbox:git:block $AGENT$shared_args"
+    echo "The .git block in $SANDBOX works, and SSH does not start without it."
+    ;;
+  git-unblock)
+    require_machine
+    wait_machine
+    remove_git_block || die "Could not remove the .git block completely. Run: orb restart $SANDBOX, then run this again."
+    echo "Removed the .git block from $SANDBOX. The agent can change .git in mounted projects again."
     ;;
   *)
     die "Unknown Hermes sandbox command: ${cmd:-<empty>}"

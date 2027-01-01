@@ -89,6 +89,35 @@ All three use the check in `scripts/hermes-private.sh`.
 
 - **Checked:** `scripts/hermes-backup.sh` and `scripts/hermes-audit.sh` with stand-ins for `docker`, `age` and `git`, 2027-01-01. Not run on the Mac.
 
+### A mount over `.git` holds, until `.git` is replaced
+
+Setup steps are in [Block .git in mounted projects](Installation.md#block-git-in-mounted-projects). On a project mounted from the Mac:
+
+- The mount ignores case, so `.GIT` opens the same folder. The cover applies to that name too.
+- In a user namespace of its own, a user without `sudo` cannot unmount the cover, and a bind mount of the project does not reveal what is under it.
+- Renaming the covered folder fails where the cover is mounted. From a mount namespace without the cover, the rename works. The cover then moves with the old folder, and a new `.git` is exposed. Processes from before the block can be in such a namespace, so restart the sandbox after installing it.
+- **Checked:** a scratch folder in `/workspace/jh-ai` from `hermes-sandbox`, with `unshare -Urm`, kernel 7.3.7-orbstack, 2027-01-01. The real `.git` was not used. A rename made on the Mac itself was not tested.
+
+### A failed service that SSH requires also takes down `ssh.socket`
+
+With `Requires=` on `ssh.service` only, `ssh.socket` still listens after a failed start. The first connection is reset, then the socket fails with `trigger-limit-hit` and later connections are refused. SSH does not recover by itself. The retries can also use up the start limit of the required service, so run `systemctl reset-failed` on all three before starting SSH again.
+
+Stopping a required service stops `ssh.service` too. Remove the requirement and run `systemctl daemon-reload` first.
+
+- **Checked:** stand-in units with the same dependencies in the user manager of `hermes-sandbox`, systemd 259, 2027-01-01. Not run with the real SSH units.
+
+### The agent's own jobs can start before SSH
+
+In `hermes-sandbox`, `cron` runs and `agent` has lingering on, so its user services start at boot without a login. A protection ordered only before `ssh.service` can come too late. The `.git` block runs before `sysinit.target` for this reason.
+
+- **Checked:** `systemctl is-active cron` and `loginctl show-user agent -p Linger` in `hermes-sandbox`, 2027-01-01.
+
+### The `.git` block has not run in a real sandbox
+
+The sandbox side ran with real mounts in a private namespace, with stand-ins for `orb`, `docker` and `systemctl`. Still to confirm on the Mac: the three `hermes:sandbox:git:*` commands, and `check` after `orb restart`. Update this entry once they have been tried.
+
+- **Checked:** 2027-01-01.
+
 ### The VM file scripts have not run with real `yq` or `orb`
 
 The tests used stand-ins for `yq`, `orb` and `docker`. Still to confirm on the Mac: the merge with yq v4, and `orb create -c` together with `--isolated` and `--mount`. Update this entry once they have been tried.
@@ -100,6 +129,8 @@ The tests used stand-ins for `yq`, `orb` and `docker`. Still to confirm on the M
 ### An unattended run cannot run downloaded programs or inline Python
 
 A card's run has nobody to approve flagged commands. Running a file it just downloaded, `python3 -c`, and `execute_code` were all refused. Running a script file from `/home/agent` with `sh` worked. File tools also refuse paths outside `HERMES_WRITE_SAFE_ROOT`, including `/tmp`. If a test needs a tool such as `yq`, install it in the sandbox before the card starts. `git` was also missing from `hermes-sandbox`.
+
+Shell heredocs and `rm -rf` are refused too. Create files with `write_file`.
 
 - **Checked:** refusals during a card in `hermes-sandbox`, 2027-01-01. Hermes version not checked during that run.
 

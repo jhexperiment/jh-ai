@@ -31,6 +31,7 @@ Official references:
   - [Path B: Existing agent](#path-b-existing-agent)
   - [Sandbox steps](#sandbox-steps)
   - [Give the sandbox a project](#give-the-sandbox-a-project)
+  - [Block .git in mounted projects](#block-git-in-mounted-projects)
   - [Move the old 3d-printing sandbox](#move-the-old-3d-printing-sandbox)
   - [Profiles in the original container](#profiles-in-the-original-container)
     - [Create a locked profile](#create-a-locked-profile)
@@ -844,7 +845,7 @@ Commands in the sandbox see only what you put there. There are two ways to add a
 | --- | --- | --- |
 | Files | Your live checkout on the Mac | A separate copy in the sandbox |
 | Changes reach you | Immediately | Through Git |
-| Risk | The agent can plant code that later runs on your Mac, for example in `.git/hooks` or `package.json` scripts | Nothing reaches your Mac until you pull it |
+| Risk | The agent can plant code that later runs on your Mac, for example in `.git/hooks` or `package.json` scripts. [Blocking `.git`](#block-git-in-mounted-projects) closes only the first | Nothing reaches your Mac until you pull it |
 | Best for | Working on the same files together | Agents that read untrusted content or run unknown code |
 
 **Mount.** For a new sandbox, `pnpm hermes:sandbox:create` mounts the agent's project from `docker/hermes/docker-compose.yml`. To add a project, give the service a bind mount there and add its path to `HERMES_WRITE_SAFE_ROOT`, then run `pnpm hermes:agent:start modulo`. To apply the Compose mounts to an existing sandbox:
@@ -862,6 +863,8 @@ orb restart hermes-sandbox-modulo
 
 Mount only project folders, not `~/Projects`. The script does not check the folder for you. Then run `pnpm hermes:sandbox:test modulo`. Review the agent's changes before running project scripts on your Mac.
 
+Also [block `.git`](#block-git-in-mounted-projects), unless the agent needs Git in the sandbox.
+
 **Clone.** Use this in a sandbox without mounts, created with `--no-mount`. Create the folder from your Mac. Its path comes from the agent's project in `docker/hermes/docker-compose.yml`:
 
 ```sh
@@ -877,6 +880,158 @@ orb -m hermes-sandbox-modulo -u root install -d -o agent -g agent /workspace/AI-
 If the sandbox has no `git`, [install it as root](#vm-files). Then have the agent clone the repository into that folder. For a private repository, use a credential limited to that repository, because the agent can read it. Hermes loads `AGENTS.md` from the container's checkout, so keep that one up to date.
 
 **Dependencies.** Install the project's tools, such as Node.js and `pnpm`, in the sandbox. Packages installed on macOS can contain binaries that do not run on Linux. With a mount, both systems share `node_modules`, so installing on one can break the other. A clone avoids this.
+
+### Block .git in mounted projects
+
+An agent that can write to `.git` in a mounted project can add a hook, or a command in `.git/config` such as `core.fsmonitor`. Git then runs it on your Mac as you, and `git diff` does not show it.
+
+The block covers `.git` in the sandbox with an empty, read-only folder that the agent cannot open. The agent has no `sudo`, so it cannot remove the cover. Git on your Mac works as before. It is off until you turn it on.
+
+**What it does not cover:**
+
+- **Git in the sandbox.** Git does not work in that project there while the block is on. Commit from your Mac.
+- **Other files that run on your Mac.** The agent can still edit `package.json`, `scripts/` and the rest of the project. Review `git diff` before you run anything. Only a clone closes this.
+- **Submodules.** Only the top-level `.git` is covered. The agent can still point a submodule's `.git` file, such as `packages/openclaw/.git`, at a repository it planted.
+- **The Hermes container.** It has its own mount of the project, where plugins, `browser_exec` and local MCP servers run.
+- **Root in the sandbox.** Root can remove the block.
+- **A replaced `.git`.** If `.git` is deleted, renamed or cloned again outside the sandbox, the new folder is not covered. Run `block` again.
+
+#### Turn it on
+
+The project must be [mounted](#give-the-sandbox-a-project) and the [sandbox user](#3-add-the-sandbox-user) must exist.
+
+1. Install the block:
+
+    ```sh
+    pnpm hermes:sandbox:git:block modulo
+    ```
+
+2. Restart the sandbox once, because programs that were already running may still have `.git` open. This stops anything the agent is running there.
+
+    ```sh
+    orb restart hermes-sandbox-modulo
+    ```
+
+3. Check it:
+
+    ```sh
+    pnpm hermes:sandbox:git:check modulo
+    ```
+
+`block` covers every project of the agent that is mounted from your Mac. You can run it again at any time, and you need to after you add a project. It changes nothing and stops if no project is mounted, or if a mounted project has no `.git` folder. Clones are skipped, because they need their own `.git`. It also replaces `hide-jh-ai-git.service` if you added that by hand.
+
+For one project, `block` does the same as this:
+
+```sh
+orb -m hermes-sandbox-modulo -u root sh -c '
+  cat > /etc/systemd/system/hermes-sandbox-git-block.service <<"UNIT"
+[Unit]
+Description=Hide .git of projects mounted from the Mac
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/mount -t tmpfs -o ro,mode=000 hermes-git-block /workspace/AI-modulo-canton-app/.git
+ExecStop=/usr/bin/umount /workspace/AI-modulo-canton-app/.git
+
+[Install]
+WantedBy=sysinit.target
+UNIT
+  systemctl daemon-reload
+  systemctl start hermes-sandbox-git-block
+'
+orb -m hermes-sandbox-modulo -u agent ls /workspace/AI-modulo-canton-app/.git
+orb -m hermes-sandbox-modulo -u root sh -c '
+  mkdir -p /etc/systemd/system/ssh.service.d
+  cat > /etc/systemd/system/ssh.service.d/hermes-git-block.conf <<"DROPIN"
+[Unit]
+Requires=hermes-sandbox-git-block.service
+After=hermes-sandbox-git-block.service
+DROPIN
+  systemctl daemon-reload
+  systemctl enable hermes-sandbox-git-block
+'
+```
+
+The `ls` must say `Permission denied`. SSH is made to depend on the block only after that test, so a failed install cannot lock you out. If a step fails, the script removes the block again.
+
+The script's own service runs a small helper, `/usr/local/sbin/hermes-sandbox-git-block`, instead of `mount`. It reads the projects from `/etc/hermes-sandbox-git-block.conf`, never covers a folder twice, and skips projects that are no longer mounted from your Mac.
+
+#### Check it
+
+```sh
+pnpm hermes:sandbox:git:check modulo
+```
+
+This runs the following, with a few more tests, and changes nothing except starting the sandbox if it is stopped:
+
+```sh
+orb -m hermes-sandbox-modulo -u root systemctl is-active hermes-sandbox-git-block
+orb -m hermes-sandbox-modulo -u root systemctl is-enabled hermes-sandbox-git-block
+orb -m hermes-sandbox-modulo -u root systemctl show ssh.service -p Requires
+orb -m hermes-sandbox-modulo -u agent ls /workspace/AI-modulo-canton-app/.git
+```
+
+It fails if the agent can open `.git` in any mounted project, or if SSH does not wait for the block.
+
+#### Turn it off
+
+```sh
+pnpm hermes:sandbox:git:unblock modulo
+```
+
+This runs:
+
+```sh
+orb -m hermes-sandbox-modulo -u root sh -c '
+  rm -f /etc/systemd/system/ssh.service.d/hermes-git-block.conf
+  systemctl disable hermes-sandbox-git-block
+  systemctl daemon-reload
+  systemctl stop hermes-sandbox-git-block
+  rm -f /etc/systemd/system/hermes-sandbox-git-block.service
+  rm -f /usr/local/sbin/hermes-sandbox-git-block /etc/hermes-sandbox-git-block.conf
+  systemctl daemon-reload
+  systemctl start ssh
+'
+```
+
+It also removes the hand-made `hide-jh-ai-git.service`. SSH stays up.
+
+#### With other sandbox commands
+
+- **`mount` and `firewall`** restart the sandbox, and the block comes back with it. They stop before the restart if a blocked project has lost its `.git` folder, because SSH would then stay off. Afterward they fail with a message if a mounted project is not covered, for example one you just added. Run `block` again.
+- **`clone`** refuses while the project is mounted and the block is on. If you move to a clone later, the block skips it and SSH still starts. Run `unblock` to remove the leftover service.
+- **Options** work as in the other sandbox commands. `-p dev --shared` uses the agent's sandbox, so it changes the block for everyone who shares it. `block` and `check` refuse a dedicated profile sandbox (`-p` alone) and `--no-mount`, because there is no project to cover.
+
+#### If SSH does not start
+
+If the block fails at startup, SSH stays off and the agent's commands fail. This is on purpose. The usual cause is a mounted project whose `.git` folder is missing. Cron jobs and user services that the agent set up in the sandbox still run, and can reach `.git` if it exists.
+
+These commands do not need SSH. Look at the error first:
+
+```sh
+orb -m hermes-sandbox-modulo -u root systemctl status hermes-sandbox-git-block
+```
+
+Then restore `.git` and run `pnpm hermes:sandbox:git:block modulo`, or remove the block with `pnpm hermes:sandbox:git:unblock modulo`. Both start SSH again. To do it by hand, open a root shell:
+
+```sh
+orb -m hermes-sandbox-modulo -u root
+```
+
+In that shell, run:
+
+```sh
+rm /etc/systemd/system/ssh.service.d/hermes-git-block.conf
+systemctl daemon-reload
+systemctl reset-failed ssh.service ssh.socket
+systemctl start ssh
+```
+
+SSH then starts without the block, so finish with `block` or `unblock`.
 
 ### Move the old 3d-printing sandbox
 
@@ -1358,6 +1513,9 @@ mkdir -p ~/Projects/AI/.hermes
 | Sandbox SSH reports `REMOTE HOST IDENTIFICATION HAS CHANGED` | Expected if you recreated the sandbox outside these scripts. Clear the saved key with `docker exec -u hermes <container> ssh-keygen -R <sandbox>.orb.local`, then run the test again. If you did not recreate it, find out why the key changed first. |
 | Sandbox test says the project is not in the sandbox | Run `pnpm hermes:sandbox:mount <name>` or `pnpm hermes:sandbox:clone <name>`. Pass `--no-mount` if the sandbox has no project on purpose. |
 | Sandbox user cannot write to a mounted project | Remove the mount and use a clone instead. See [Give the sandbox a project](#give-the-sandbox-a-project). |
+| Sandbox SSH is refused or reset after a restart, and the [`.git` block](#block-git-in-mounted-projects) is on | The block may have failed, which keeps SSH off. See [If SSH does not start](#if-ssh-does-not-start). |
+| Git does not work in a mounted project in the sandbox | Expected while the [`.git` block](#block-git-in-mounted-projects) is on. Use Git on your Mac, or run `pnpm hermes:sandbox:git:unblock <name>`. |
+| `hermes:sandbox:git:check` says `NOT BLOCKED` | The project was added, or its `.git` was replaced, after you turned the block on. Run `pnpm hermes:sandbox:git:block <name>` again. |
 | `Write denied` outside `HERMES_WRITE_SAFE_ROOT` after switching to a sandbox | Run `pnpm hermes:sandbox:switch <name>` so the Compose service includes `/home/agent`. For a project path, or if the service does not set the variable, add it yourself, for example `/opt/data:/home/agent`, and run `pnpm hermes:agent:start <name>`. |
 
 For Slack problems, see [Slack Setup](Slack%20Setup.md#troubleshooting).
@@ -1454,4 +1612,7 @@ docker compose -f docker/hermes/docker-compose.yml restart hermes
 | `pnpm hermes:sandbox:delete <name>` | Delete the agent's sandbox machine |
 | `pnpm hermes:sandbox:mount <name>` | Mount the agent's Compose projects into an existing sandbox and restart it |
 | `pnpm hermes:sandbox:clone <name>` | Create the agent's Compose project path in the sandbox for a Git clone |
+| `pnpm hermes:sandbox:git:block <name>` | Stop the agent from opening `.git` in its mounted projects |
+| `pnpm hermes:sandbox:git:check <name>` | Check that the `.git` block works and that SSH waits for it |
+| `pnpm hermes:sandbox:git:unblock <name>` | Remove the `.git` block |
 | `pnpm vm:create <name>` | Create an ordinary OrbStack VM from `vms/<name>.yml` |

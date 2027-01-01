@@ -105,6 +105,9 @@
     "hermes:sandbox:delete": "sh scripts/hermes-sandbox.sh delete",
     "hermes:sandbox:mount": "sh scripts/hermes-sandbox.sh mount",
     "hermes:sandbox:clone": "sh scripts/hermes-sandbox.sh clone",
+    "hermes:sandbox:git:block": "sh scripts/hermes-sandbox.sh git-block",
+    "hermes:sandbox:git:check": "sh scripts/hermes-sandbox.sh git-check",
+    "hermes:sandbox:git:unblock": "sh scripts/hermes-sandbox.sh git-unblock",
     "vm:create": "sh scripts/vm.sh create"
   },
   "keywords": [],

@@ -26,10 +26,12 @@ Official references:
 - [Move a project mount](#move-a-project-mount)
 - [Optional: Run commands in a sandbox VM](#optional-run-commands-in-a-sandbox-vm)
   - [One sandbox per agent](#one-sandbox-per-agent)
+  - [VM files](#vm-files)
   - [Path A: New agent](#path-a-new-agent)
   - [Path B: Existing agent](#path-b-existing-agent)
   - [Sandbox steps](#sandbox-steps)
   - [Give the sandbox a project](#give-the-sandbox-a-project)
+  - [Move the old 3d-printing sandbox](#move-the-old-3d-printing-sandbox)
   - [Profiles in the original container](#profiles-in-the-original-container)
     - [Create a locked profile](#create-a-locked-profile)
     - [Keep new profiles off Kanban](#keep-new-profiles-off-kanban)
@@ -344,7 +346,7 @@ services:
       - "127.0.0.1:9120:9120"
     environment:
       <<: *hermes-env
-      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/jh-ai
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/jh-ai:/home/agent
     volumes:
       - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}:/opt/data
       - type: bind
@@ -362,7 +364,7 @@ services:
       - "127.0.0.1:9121:9120"
     environment:
       <<: *hermes-env
-      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-modulo-canton-app
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-modulo-canton-app:/home/agent
     volumes:
       - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-modulo:/opt/data
       - type: bind
@@ -380,7 +382,7 @@ services:
       - "127.0.0.1:9122:9120"
     environment:
       <<: *hermes-env
-      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-tidy-little-nest
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-tidy-little-nest:/home/agent
     volumes:
       - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-tidy-little-nest:/opt/data
       - type: bind
@@ -390,10 +392,31 @@ services:
           create_host_path: false
     networks: [tidy-little-nest]
 
+  3d-printing:
+    <<: *hermes
+    container_name: ${HERMES_CONTAINER:-hermes}-3d-printing
+    ports:
+      - "127.0.0.1:8645:8642"
+      - "127.0.0.1:9123:9120"
+    environment:
+      <<: *hermes-env
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/home/agent
+      # With the project mount below, use this instead:
+      # HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-3d-printing:/home/agent
+    volumes:
+      - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-3d-printing:/opt/data
+      # - type: bind
+      #   source: ${HOME}/Projects/AI-3d-printing
+      #   target: /workspace/AI-3d-printing
+      #   bind:
+      #     create_host_path: false
+    networks: [3d-printing]
+
 networks:
   hermes:
   modulo:
   tidy-little-nest:
+  3d-printing:
 ```
 
 `pnpm hermes:compose:up` is an alias for `pnpm hermes:start`. Follow the Compose logs with:
@@ -539,9 +562,69 @@ The one exception is a team of profiles that work on the same project in the sam
 | `hermes` | `hermes` | `hermes-sandbox` | `~/Projects/jh-ai` |
 | `modulo` | `hermes-modulo` | `hermes-sandbox-modulo` | `~/Projects/AI-modulo-canton-app` |
 | `tidy-little-nest` | `hermes-tidy-little-nest` | `hermes-sandbox-tidy-little-nest` | `~/Projects/AI-tidy-little-nest` |
-| `3d-printing` (profile) | `hermes` | `hermes-sandbox-3d-printing` | None |
+| `3d-printing` | `hermes-3d-printing` | `hermes-sandbox-3d-printing` | None yet |
 
-Name the sandbox for any new agent `hermes-sandbox-<name>`. The Linux user is `agent` in every sandbox. `3d-printing` is a profile inside the original container, so its commands differ slightly. See [Profiles in the original container](#profiles-in-the-original-container).
+Name the sandbox for any new agent `hermes-sandbox-<name>`. The Linux user is `agent` in every sandbox. The SSH key is `/opt/data/sandbox_key` in each agent's own container. All agents use the same commands, for example `pnpm hermes:sandbox:create 3d-printing`.
+
+`3d-printing` used to be a profile inside the `hermes` container. If you made its sandbox then, see [Move the old 3d-printing sandbox](#move-the-old-3d-printing-sandbox). For agents that are still profiles, see [Profiles in the original container](#profiles-in-the-original-container).
+
+### VM files
+
+Each VM can have a file in `vms/` that sets its limits and what to install. `vms/_defaults.yml` applies to every VM that has a file. In `vms/<vm-name>.yml`, single values replace the defaults and lists are added to them:
+
+```yaml
+machine:
+  memory: 4G
+  cpus: 2
+  disk: 64G
+cloud_init:
+  packages:
+    - jq
+```
+
+- `machine` accepts `distro`, `memory`, `cpus`, `disk` and, for ordinary VMs only, `isolated`. A VM without limits shares OrbStack's global limits.
+- `cloud_init` is ordinary [cloud-config](https://docs.cloud-init.io/en/latest/reference/examples.html). Despite its name, it also works for local VMs, and it is what installs packages here. It runs as root, and only when the VM is created.
+- Mounts do not go here. A sandbox gets them from `docker/hermes/docker-compose.yml`. See [Give the sandbox a project](#give-the-sandbox-a-project).
+- Never put secrets in these files. They are committed to Git.
+
+**Review `vms/` and `docker/hermes/docker-compose.yml` before you run `create` or `mount`.** An agent that can write to `jh-ai` can edit both, and so choose what the next VM runs as root and which of your folders a sandbox can change. Check with `git diff vms/ docker/hermes/`, and `git status vms/` for new files.
+
+Creating a VM from a file needs `yq` on your Mac:
+
+```sh
+brew install yq
+```
+
+**Hermes sandboxes.** `pnpm hermes:sandbox:create` uses `vms/<sandbox>.yml` if it exists. Without that file it creates a plain Ubuntu sandbox and does not need `yq`. No other sandbox command reads the file. It cannot turn off isolation, and the firewall is always installed.
+
+**Ordinary VMs.** To add one called `my-vm`, create `vms/my-vm.yml` with at least a comment in it, then run:
+
+```sh
+pnpm vm:create my-vm
+```
+
+This runs, with any limits you set and the merged `cloud_init` settings in a temporary file:
+
+```sh
+orb create --memory 4G --cpus 2 --disk 64G -c "$user_data" ubuntu my-vm
+orb -m my-vm -u root cloud-init status --wait --long
+```
+
+An ordinary VM can read and change your Mac's files. Set `isolated: true` under `machine` to prevent that. It does not get the [sandbox firewall](#sandbox-firewall).
+
+**Existing VMs.** Editing a file does not change a VM that already exists. Install packages in it by hand, as root:
+
+```sh
+orb -m my-vm -u root sh -c 'apt-get update && apt-get install -y git'
+```
+
+Change limits with `orb config set`. Memory is in MiB and disk is in bytes:
+
+```sh
+orb config set machine.my-vm.memory_mib 4096
+orb config set machine.my-vm.cpu 2
+orb config set machine.my-vm.disk_bytes 68719476736
+```
 
 ### Path A: New agent
 
@@ -577,13 +660,14 @@ This runs:
 
 ```sh
 orb config set machines.expose_ports_to_lan false
-orb create --isolated \
+orb create --isolated -c "$user_data" \
   --mount "$HOME/Projects/AI-modulo-canton-app:/workspace/AI-modulo-canton-app" \
   ubuntu hermes-sandbox-modulo
 docker exec -u hermes hermes-modulo ssh-keygen -R hermes-sandbox-modulo.orb.local
+orb -m hermes-sandbox-modulo -u root cloud-init status --wait --long
 ```
 
-The last command clears the SSH host key saved from an earlier sandbox with the same name.
+`$user_data` is a temporary file with the `cloud_init` settings from the sandbox's [VM file](#vm-files). Limits set there are passed too. `ssh-keygen -R` clears the SSH host key saved from an earlier sandbox with the same name. The last command waits until the packages are installed. If cloud-init fails, the script stops before it installs the firewall and prints how to read the log.
 
 The agent can read and change everything in a mounted project, including any `.env` files in it.
 
@@ -599,8 +683,9 @@ This runs:
 
 ```sh
 orb config set machines.expose_ports_to_lan false
-orb create --isolated ubuntu hermes-sandbox-modulo
+orb create --isolated -c "$user_data" ubuntu hermes-sandbox-modulo
 docker exec -u hermes hermes-modulo ssh-keygen -R hermes-sandbox-modulo.orb.local
+orb -m hermes-sandbox-modulo -u root cloud-init status --wait --long
 ```
 
 `--isolated` keeps the rest of your Mac's files out. `machines.expose_ports_to_lan false` keeps the sandbox's SSH server off your local network. That setting applies to all OrbStack machines.
@@ -684,7 +769,7 @@ docker exec -u hermes hermes-modulo ssh -i /opt/data/sandbox_key \
   'f=/workspace/AI-modulo-canton-app/.sandbox-test; touch "$f" && rm "$f" && echo writable'
 ```
 
-Continue only if this prints the sandbox name, `agent`, and a `writable` line for the project. The test fails if the project is missing from the sandbox. If you created the sandbox with `--no-mount` and have not cloned the project, pass `--no-mount` here too. If the test fails, see [Troubleshooting](#troubleshooting).
+Continue only if this prints the sandbox name, `agent`, and a `writable` line for each project. The test fails if a project is missing from the sandbox. If you created the sandbox with `--no-mount` and have not cloned the project, pass `--no-mount` here too. If the test fails, see [Troubleshooting](#troubleshooting).
 
 #### 5. Switch the agent
 
@@ -715,6 +800,8 @@ If the service sets `HERMES_WRITE_SAFE_ROOT` in `docker/hermes/docker-compose.ym
 ```yaml
       HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-modulo-canton-app:/home/agent
 ```
+
+If the service does not set it, the image's default allows only `/opt/data`. The script still switches, but ends with a warning that gives the line to add. Every service in this repo sets it.
 
 - `ssh_sync_files false` stops Hermes copying skills and credential files to the sandbox, and stops the sandbox changing them.
 - `ssh_passthrough_env false` stops Hermes forwarding environment variables to it.
@@ -760,7 +847,7 @@ Commands in the sandbox see only what you put there. There are two ways to add a
 | Risk | The agent can plant code that later runs on your Mac, for example in `.git/hooks` or `package.json` scripts | Nothing reaches your Mac until you pull it |
 | Best for | Working on the same files together | Agents that read untrusted content or run unknown code |
 
-**Mount.** For a new sandbox, `pnpm hermes:sandbox:create` mounts the agent's Compose project. To add or restore that mount on an existing sandbox:
+**Mount.** For a new sandbox, `pnpm hermes:sandbox:create` mounts the agent's project from `docker/hermes/docker-compose.yml`. To add a project, give the service a bind mount there and add its path to `HERMES_WRITE_SAFE_ROOT`, then run `pnpm hermes:agent:start modulo`. To apply the Compose mounts to an existing sandbox:
 
 ```sh
 pnpm hermes:sandbox:mount modulo
@@ -773,9 +860,9 @@ orb config set "machine.hermes-sandbox-modulo.mounts" "$HOME/Projects/AI-modulo-
 orb restart hermes-sandbox-modulo
 ```
 
-Mount only the project folder, not `~/Projects`. Then run `pnpm hermes:sandbox:test modulo`. Review the agent's changes before running project scripts on your Mac.
+Mount only project folders, not `~/Projects`. The script does not check the folder for you. Then run `pnpm hermes:sandbox:test modulo`. Review the agent's changes before running project scripts on your Mac.
 
-**Clone.** Create the folder from your Mac:
+**Clone.** Use this in a sandbox without mounts, created with `--no-mount`. Create the folder from your Mac. Its path comes from the agent's project in `docker/hermes/docker-compose.yml`:
 
 ```sh
 pnpm hermes:sandbox:clone modulo
@@ -787,32 +874,66 @@ This runs:
 orb -m hermes-sandbox-modulo -u root install -d -o agent -g agent /workspace/AI-modulo-canton-app
 ```
 
-Install `git` from the sandbox's root shell, then have the agent clone the repository into that folder. For a private repository, use a credential limited to that repository, because the agent can read it. Hermes loads `AGENTS.md` from the container's checkout, so keep that one up to date.
+If the sandbox has no `git`, [install it as root](#vm-files). Then have the agent clone the repository into that folder. For a private repository, use a credential limited to that repository, because the agent can read it. Hermes loads `AGENTS.md` from the container's checkout, so keep that one up to date.
 
 **Dependencies.** Install the project's tools, such as Node.js and `pnpm`, in the sandbox. Packages installed on macOS can contain binaries that do not run on Linux. With a mount, both systems share `node_modules`, so installing on one can break the other. A clone avoids this.
 
+### Move the old 3d-printing sandbox
+
+Skip this unless you already have a `hermes-sandbox-3d-printing` VM made for the old `3d-printing` profile. The new `hermes-3d-printing` container uses the same sandbox name but has its own SSH key, so the VM does not accept it yet.
+
+1. Check that `3d-printing` in `docker/hermes/docker-compose.yml` sets `HERMES_WRITE_SAFE_ROOT: /opt/data:/home/agent`, so the file tools can write in the sandbox.
+2. Start the new container. If it is already running, this applies the setting. If `start` says its data directory is missing, set the agent up with [Docker](Docker.md) first.
+
+    ```sh
+    pnpm hermes:agent:start 3d-printing
+    ```
+
+3. Connect it to the existing VM:
+
+    ```sh
+    pnpm hermes:sandbox:key 3d-printing
+    pnpm hermes:sandbox:user 3d-printing
+    pnpm hermes:sandbox:test 3d-printing
+    pnpm hermes:sandbox:switch 3d-printing
+    pnpm hermes:sandbox:verify 3d-printing
+    ```
+
+`user` replaces the old key, so from then on the old profile's commands fail. Files in the VM stay. If `switch` says the firewall is missing, run `pnpm hermes:sandbox:firewall 3d-printing` and then `switch` again.
+
+**Optional: retire the old profile.** Do this only after `verify` passes and you have moved anything you still need, such as its scheduled jobs. Deleting it permanently removes its config, keys, memories, sessions and skills, so back up the original install first:
+
+```sh
+pnpm hermes:backup hermes
+pnpm hermes:agent:delete-profile 3d-printing
+```
+
+See [Full backup](Backup.md#full-backup) and [Deleting a profile](Docker.md#deleting-a-profile). This does not touch the new container or the VM.
+
 ### Profiles in the original container
 
-A profile such as `3d-printing` has its own terminal settings, so it needs its own sandbox even though it shares the `hermes` container. Sandboxing `hermes` does not sandbox its profiles.
+This section uses an example profile called `research`. Do not give a profile the name of a service in `docker/hermes/docker-compose.yml`, such as `3d-printing`: their sandbox names would clash, so the script refuses.
+
+A profile has its own terminal settings, so it needs its own sandbox even though it shares the `hermes` container. Sandboxing `hermes` does not sandbox its profiles.
 
 #### Create a locked profile
 
 A new profile is live as soon as it exists. It can also copy the SSH settings of `default`, so its commands may run in that agent's sandbox. Create it locked instead:
 
 ```sh
-pnpm hermes:profile:create hermes -p 3d-printing
+pnpm hermes:profile:create hermes -p research
 ```
 
 This runs:
 
 ```sh
 docker exec hermes sh -c '
-  hermes profile create 3d-printing --no-alias &&
-  hermes -p 3d-printing config set TERMINAL_SSH_HOST not-ready.invalid &&
-  hermes -p 3d-printing config set TERMINAL_SSH_USER agent &&
-  hermes -p 3d-printing config set terminal.backend ssh'
-docker exec hermes hermes -p 3d-printing config get terminal.backend
-docker exec hermes hermes -p 3d-printing config get TERMINAL_SSH_HOST
+  hermes profile create research --no-alias &&
+  hermes -p research config set TERMINAL_SSH_HOST not-ready.invalid &&
+  hermes -p research config set TERMINAL_SSH_USER agent &&
+  hermes -p research config set terminal.backend ssh'
+docker exec hermes hermes -p research config get terminal.backend
+docker exec hermes hermes -p research config get TERMINAL_SSH_HOST
 ```
 
 `not-ready.invalid` can never resolve, so terminal, file, and `execute_code` calls fail with an SSH error instead of running in the container. `pnpm hermes:sandbox:switch` in the [steps below](#sandbox-a-profile) replaces it with the real sandbox, which removes the lock. Do not use `pnpm hermes:sandbox:undo` on a locked profile: it sends its commands to the container.
@@ -841,37 +962,39 @@ docker exec hermes hermes config unset kanban.dispatch_profiles
 Pass the parent agent and `-p` with the profile name:
 
 ```sh
-pnpm hermes:sandbox:create hermes -p 3d-printing
+pnpm hermes:sandbox:create hermes -p research
 ```
 
 This runs:
 
 ```sh
 orb config set machines.expose_ports_to_lan false
-orb create --isolated ubuntu hermes-sandbox-3d-printing
-docker exec -u hermes hermes ssh-keygen -R hermes-sandbox-3d-printing.orb.local
+orb create --isolated ubuntu hermes-sandbox-research
+docker exec -u hermes hermes ssh-keygen -R hermes-sandbox-research.orb.local
 ```
 
-```sh
-pnpm hermes:sandbox:key hermes -p 3d-printing
-```
-
-This runs:
+To set limits or packages, create `vms/hermes-sandbox-research.yml` first. See [VM files](#vm-files).
 
 ```sh
-docker exec -u hermes hermes ssh-keygen -t ed25519 -N "" -f /opt/data/sandbox_key_3d_printing
-docker exec -u hermes hermes cat /opt/data/sandbox_key_3d_printing.pub
-```
-
-```sh
-pnpm hermes:sandbox:user hermes -p 3d-printing
+pnpm hermes:sandbox:key hermes -p research
 ```
 
 This runs:
 
 ```sh
-docker exec -u hermes hermes cat /opt/data/sandbox_key_3d_printing.pub |
-  orb -m hermes-sandbox-3d-printing -u root sh -c '
+docker exec -u hermes hermes ssh-keygen -t ed25519 -N "" -f /opt/data/sandbox_key_research
+docker exec -u hermes hermes cat /opt/data/sandbox_key_research.pub
+```
+
+```sh
+pnpm hermes:sandbox:user hermes -p research
+```
+
+This runs:
+
+```sh
+docker exec -u hermes hermes cat /opt/data/sandbox_key_research.pub |
+  orb -m hermes-sandbox-research -u root sh -c '
     apt-get update && apt-get install -y openssh-server
     echo "PasswordAuthentication no" > /etc/ssh/sshd_config.d/00-hermes.conf
     useradd -m -s /bin/bash agent
@@ -886,52 +1009,52 @@ docker exec -u hermes hermes cat /opt/data/sandbox_key_3d_printing.pub |
 ```
 
 ```sh
-pnpm hermes:sandbox:test hermes -p 3d-printing
+pnpm hermes:sandbox:test hermes -p research
 ```
 
 This runs:
 
 ```sh
-docker exec -u hermes hermes ssh -i /opt/data/sandbox_key_3d_printing \
+docker exec -u hermes hermes ssh -i /opt/data/sandbox_key_research \
   -o StrictHostKeyChecking=accept-new \
-  agent@hermes-sandbox-3d-printing.orb.local 'hostname; whoami'
+  agent@hermes-sandbox-research.orb.local 'hostname; whoami'
 ```
 
 ```sh
-pnpm hermes:sandbox:switch hermes -p 3d-printing
+pnpm hermes:sandbox:switch hermes -p research
 ```
 
 This runs:
 
 ```sh
-docker exec hermes hermes -p 3d-printing config set TERMINAL_SSH_HOST hermes-sandbox-3d-printing.orb.local
-docker exec hermes hermes -p 3d-printing config set TERMINAL_SSH_USER agent
-docker exec hermes hermes -p 3d-printing config set TERMINAL_SSH_KEY /opt/data/sandbox_key_3d_printing
-docker exec hermes hermes -p 3d-printing config set terminal.ssh_sync_files false
-docker exec hermes hermes -p 3d-printing config set terminal.ssh_passthrough_env false
-docker exec hermes hermes -p 3d-printing config set terminal.backend ssh
+docker exec hermes hermes -p research config set TERMINAL_SSH_HOST hermes-sandbox-research.orb.local
+docker exec hermes hermes -p research config set TERMINAL_SSH_USER agent
+docker exec hermes hermes -p research config set TERMINAL_SSH_KEY /opt/data/sandbox_key_research
+docker exec hermes hermes -p research config set terminal.ssh_sync_files false
+docker exec hermes hermes -p research config set terminal.ssh_passthrough_env false
+docker exec hermes hermes -p research config set terminal.backend ssh
 HERMES_UID="$(id -u)" HERMES_GID="$(id -g)" docker compose -f docker/hermes/docker-compose.yml up -d hermes
 docker compose -f docker/hermes/docker-compose.yml restart hermes
 ```
 
 ```sh
-pnpm hermes:sandbox:verify hermes -p 3d-printing
+pnpm hermes:sandbox:verify hermes -p research
 ```
 
 This runs:
 
 ```sh
-docker exec hermes hermes -p 3d-printing doctor
-docker exec hermes hermes -p 3d-printing config get terminal.backend
-docker exec hermes hermes -p 3d-printing config get TERMINAL_SSH_HOST
-docker exec hermes hermes -p 3d-printing config get TERMINAL_SSH_USER
-docker exec -u hermes hermes ssh -i /opt/data/sandbox_key_3d_printing \
-  agent@hermes-sandbox-3d-printing.orb.local 'hostname; whoami'
-docker exec -u hermes hermes ssh -i /opt/data/sandbox_key_3d_printing \
-  agent@hermes-sandbox-3d-printing.orb.local 'ls /opt/data/.env'
+docker exec hermes hermes -p research doctor
+docker exec hermes hermes -p research config get terminal.backend
+docker exec hermes hermes -p research config get TERMINAL_SSH_HOST
+docker exec hermes hermes -p research config get TERMINAL_SSH_USER
+docker exec -u hermes hermes ssh -i /opt/data/sandbox_key_research \
+  agent@hermes-sandbox-research.orb.local 'hostname; whoami'
+docker exec -u hermes hermes ssh -i /opt/data/sandbox_key_research \
+  agent@hermes-sandbox-research.orb.local 'ls /opt/data/.env'
 ```
 
-The scripts use container `hermes`, sandbox `hermes-sandbox-3d-printing`, and key `/opt/data/sandbox_key_3d_printing`. A dedicated profile sandbox is created without a project mount. For a profile of any other agent, the sandbox name includes the agent: `modulo -p dev` uses `hermes-sandbox-modulo-dev`. Then ask the profile to run the same chat check as step 6.
+The scripts use container `hermes`, sandbox `hermes-sandbox-research`, and key `/opt/data/sandbox_key_research`. A dedicated profile sandbox is created without a project mount. For a profile of any other agent, the sandbox name includes the agent: `modulo -p dev` uses `hermes-sandbox-modulo-dev`. Then ask the profile to run the same chat check as step 6.
 
 If several profiles should share the parent agent's sandbox, create and switch the agent first, then switch each profile onto that same sandbox:
 
@@ -1235,7 +1358,7 @@ mkdir -p ~/Projects/AI/.hermes
 | Sandbox SSH reports `REMOTE HOST IDENTIFICATION HAS CHANGED` | Expected if you recreated the sandbox outside these scripts. Clear the saved key with `docker exec -u hermes <container> ssh-keygen -R <sandbox>.orb.local`, then run the test again. If you did not recreate it, find out why the key changed first. |
 | Sandbox test says the project is not in the sandbox | Run `pnpm hermes:sandbox:mount <name>` or `pnpm hermes:sandbox:clone <name>`. Pass `--no-mount` if the sandbox has no project on purpose. |
 | Sandbox user cannot write to a mounted project | Remove the mount and use a clone instead. See [Give the sandbox a project](#give-the-sandbox-a-project). |
-| `Write denied` outside `HERMES_WRITE_SAFE_ROOT` after switching to a sandbox | Run `pnpm hermes:sandbox:switch <name>` so the Compose service includes `/home/agent`, or add that path yourself and run `pnpm hermes:agent:start <name>`. |
+| `Write denied` outside `HERMES_WRITE_SAFE_ROOT` after switching to a sandbox | Run `pnpm hermes:sandbox:switch <name>` so the Compose service includes `/home/agent`. For a project path, or if the service does not set the variable, add it yourself, for example `/opt/data:/home/agent`, and run `pnpm hermes:agent:start <name>`. |
 
 For Slack problems, see [Slack Setup](Slack%20Setup.md#troubleshooting).
 
@@ -1329,5 +1452,6 @@ docker compose -f docker/hermes/docker-compose.yml restart hermes
 | `pnpm hermes:sandbox:verify <name>` | Run `hermes doctor`, confirm the agent is set to use the sandbox, and check that `/opt/data` is hidden |
 | `pnpm hermes:sandbox:undo <name>` | Restore the local terminal backend |
 | `pnpm hermes:sandbox:delete <name>` | Delete the agent's sandbox machine |
-| `pnpm hermes:sandbox:mount <name>` | Mount the agent's Compose project into an existing sandbox |
-| `pnpm hermes:sandbox:clone <name>` | Create the project directory in the sandbox for a Git clone |
+| `pnpm hermes:sandbox:mount <name>` | Mount the agent's Compose projects into an existing sandbox and restart it |
+| `pnpm hermes:sandbox:clone <name>` | Create the agent's Compose project path in the sandbox for a Git clone |
+| `pnpm vm:create <name>` | Create an ordinary OrbStack VM from `vms/<name>.yml` |

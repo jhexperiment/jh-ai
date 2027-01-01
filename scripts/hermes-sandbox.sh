@@ -255,10 +255,12 @@ for line in lines:
         in_service = False
     if in_services and indent == 2 and stripped.endswith(":\n"):
         in_service = stripped[:-2] == service
-    if in_service and "HERMES_WRITE_SAFE_ROOT:" in line:
+    if in_service and stripped.startswith("HERMES_WRITE_SAFE_ROOT:"):
         found = True
         prefix, value = line.split("HERMES_WRITE_SAFE_ROOT:", 1)
         current = value.strip()
+        if any(char in current for char in " \"'#"):
+            sys.exit(f"Could not edit HERMES_WRITE_SAFE_ROOT for {service} in docker/hermes/docker-compose.yml. Add {home} to it, then retry.")
         parts = [part for part in current.split(":") if part]
         if home not in parts:
             parts.append(home)
@@ -274,6 +276,22 @@ if changed:
 else:
     print(f"HERMES_WRITE_SAFE_ROOT for {service} already includes {home}")
 PY
+}
+
+# After switching, warn if the service leaves the file tools with the image default.
+warn_no_write_root() {
+  [ -z "$WRITE_ROOT" ] || return 0
+  wanted="/opt/data:$SANDBOX_HOME"
+  if [ "$AUTO_MOUNT" = 1 ] && [ -n "$MOUNTS" ]; then
+    wanted="$wanted:$(printf '%s\n' "$MOUNTS" | cut -f 2 | paste -sd: -)"
+  fi
+  cat >&2 <<EOF
+
+WARNING: service '$AGENT' sets no HERMES_WRITE_SAFE_ROOT, so the Hermes file tools cannot write anywhere in $SANDBOX.
+Add this under 'environment:' for '$AGENT' in docker/hermes/docker-compose.yml:
+  HERMES_WRITE_SAFE_ROOT: $wanted
+Then run: pnpm hermes:agent:start $AGENT
+EOF
 }
 
 connection_ok() {
@@ -436,7 +454,18 @@ case "$cmd" in
       require_machine
       echo "Sandbox $SANDBOX already exists. To add or repair its firewall, run: pnpm hermes:sandbox:firewall $AGENT${PROFILE:+ -p $PROFILE}"
     else
+      # Optional limits and cloud-init data. Isolation and mounts never come from YAML.
+      VM_DISTRO=ubuntu
+      VM_USER_DATA=""
       set -- orb create --isolated
+      if [ -f "$ROOT/vms/$SANDBOX.yml" ]; then
+        . "$ROOT/scripts/vm-config.sh"
+        load_vm_config "$SANDBOX" sandbox
+        [ -z "$VM_MEMORY" ] || set -- "$@" --memory "$VM_MEMORY"
+        [ -z "$VM_CPUS" ] || set -- "$@" --cpus "$VM_CPUS"
+        [ -z "$VM_DISK" ] || set -- "$@" --disk "$VM_DISK"
+        [ -z "$VM_USER_DATA" ] || set -- "$@" -c "$VM_USER_DATA"
+      fi
       if [ "$AUTO_MOUNT" = 1 ] && [ -n "$MOUNTS" ]; then
         while IFS=$(printf '\t') read -r source target; do
           [ -n "$source" ] || continue
@@ -446,10 +475,14 @@ case "$cmd" in
 $MOUNTS
 EOF
       fi
-      set -- "$@" ubuntu "$SANDBOX"
+      set -- "$@" "$VM_DISTRO" "$SANDBOX"
       "$@"
       wait_machine
       forget_host_key
+      # cloud-init and the firewall setup both use apt.
+      if [ -n "$VM_USER_DATA" ]; then
+        wait_cloud_init "$SANDBOX" "pnpm hermes:sandbox:delete $AGENT${PROFILE:+ -p $PROFILE}"
+      fi
       setup_firewall
       echo "Created sandbox $SANDBOX"
     fi
@@ -523,6 +556,7 @@ EOF
     sh "$ROOT/scripts/hermes-agent.sh" start "$AGENT"
     sh "$ROOT/scripts/hermes-agent.sh" restart "$AGENT"
     echo "Switched $AGENT${PROFILE:+ profile $PROFILE} to $SANDBOX"
+    warn_no_write_root
     ;;
   verify)
     require_running

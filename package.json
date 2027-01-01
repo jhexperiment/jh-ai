@@ -104,7 +104,8 @@
     "hermes:sandbox:undo": "sh scripts/hermes-sandbox.sh undo",
     "hermes:sandbox:delete": "sh scripts/hermes-sandbox.sh delete",
     "hermes:sandbox:mount": "sh scripts/hermes-sandbox.sh mount",
-    "hermes:sandbox:clone": "sh scripts/hermes-sandbox.sh clone"
+    "hermes:sandbox:clone": "sh scripts/hermes-sandbox.sh clone",
+    "vm:create": "sh scripts/vm.sh create"
   },
   "keywords": [],
   "author": "",

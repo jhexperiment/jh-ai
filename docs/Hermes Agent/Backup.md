@@ -29,6 +29,7 @@ Official references:
   - [4. Test a restore](#4-test-a-restore)
   - [Restore for real](#restore-for-real)
   - [What a backup contains](#what-a-backup-contains)
+- [Refused folders](#refused-folders)
 - [Git export](#git-export)
   - [1. Create a private repo](#1-create-a-private-repo)
   - [2. Block secrets at commit](#2-block-secrets-at-commit)
@@ -94,7 +95,7 @@ To save somewhere else, add a folder:
 pnpm hermes:backup modulo /Volumes/Backup/hermes
 ```
 
-The script refuses this repo and any folder that an agent can see. It never deletes old backups.
+The script refuses this repo and any [folder that an agent can see](#refused-folders). It never deletes old backups.
 
 Add `--routines-paused` only when the backup will start a second copy of the agent. Every scheduled job in it is then paused.
 
@@ -191,6 +192,12 @@ It covers only the agent's data directory. These need their own backup:
 - files in the agent's [sandbox VM](Installation.md#optional-run-commands-in-a-sandbox-vm)
 - this repo, which holds the Compose file
 
+## Refused folders
+
+Both commands refuse to save in this repo, in a folder that `docker/hermes/docker-compose.yml` mounts, or anywhere inside those. Symlinks are followed.
+
+The check reads the Compose file, not the VMs. It misses mounts you added in OrbStack yourself, and mounts you removed from the file but not from the VM. An ordinary VM without `isolated: true` sees all your Mac's files, including your backups.
+
 ## Git export
 
 ### 1. Create a private repo
@@ -202,7 +209,7 @@ mkdir ~/Projects/hermes-config
 git -C ~/Projects/hermes-config init
 ```
 
-One repo can hold every agent. Do not mount it into an agent's container. The script refuses this repo and any folder that an agent can see.
+One repo can hold every agent. Do not mount it into an agent's container or a VM. The script refuses `jh-ai` and any [folder that an agent can see](#refused-folders).
 
 ### 2. Block secrets at commit
 

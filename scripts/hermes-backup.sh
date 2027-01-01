@@ -120,6 +120,8 @@ for svc in services.values():
 NAME=$(printf '%s\n' "$settings" | sed -n 1p)
 AGENT_FOLDERS=$(printf '%s\n' "$settings" | sed 1d)
 
+. "$ROOT/scripts/hermes-private.sh"
+
 docker ps --format '{{.Names}}' | grep -qx -- "$NAME" ||
   die "Container $NAME is not running. Start it with: pnpm hermes:agent:start $AGENT"
 
@@ -129,24 +131,6 @@ absolute() {
     /*) printf '%s\n' "$1" ;;
     *) printf '%s\n' "${INIT_CWD:-$PWD}/$1" ;;
   esac
-}
-
-# Agents can change files in the folders they see. Comparing the folders themselves
-# also catches symlinks and a different case, which macOS treats as the same path.
-require_private() {
-  printf '%s\n%s\n' "$ROOT" "$AGENT_FOLDERS" | python3 -c '
-import os, sys
-folders = [f for f in sys.stdin.read().splitlines() if f and os.path.exists(f)]
-path = os.path.realpath(sys.argv[1])
-while True:
-    if os.path.exists(path):
-        for folder in folders:
-            if os.path.samefile(path, folder):
-                sys.exit("%s is inside %s, which is this repo or a folder an agent can see. Choose another folder." % (sys.argv[1], folder))
-    if path == os.path.dirname(path):
-        break
-    path = os.path.dirname(path)
-' "$1" || exit 1
 }
 
 in_container() {

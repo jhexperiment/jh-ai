@@ -52,7 +52,56 @@ With `terminal.backend ssh` and a host that does not resolve, `terminal`, `read_
 
 - **Checked:** called each tool under such a profile in the v1.1.2 source, with a `local` profile as the control, 2027-01-01. Not run in the real container.
 
+## OrbStack VM files
+
+Setup steps are in [VM files](Installation.md#vm-files).
+
+### `cloud-init status --wait` has three results
+
+It exits with 0 for success, 1 for failure, and 2 when cloud-init finished with recoverable errors (since cloud-init 23.4). A disabled cloud-init is not a failure by exit code alone. `scripts/vm-config.sh` stops on 1 and on `disabled`, and prints a warning on 2.
+
+- **Checked:** the [CLI reference](https://docs.cloud-init.io/en/latest/reference/cli.html) and [return codes](https://docs.cloud-init.io/en/latest/explanation/return_codes.html) for 26.2.1, 2027-01-01. The handling of `disabled` is a precaution and was tested only with a stand-in for `orb`.
+
+### Sandbox mounts come only from Compose
+
+VM files set limits and packages, not mounts. J H tried `machine.mounts` in `vms/*.yml` and dropped it on 2027-01-01, so do not add it back unless he asks.
+
+- **OrbStack syntax:** `--mount SOURCE[:DEST]`, repeated, or `orb config set machine.<vm>.mounts` with a comma-separated list, then a restart. The docs describe mounts only for isolated machines. They give no read-only option and no command to remove every mount.
+- **Checked:** [Isolated machines](https://docs.orbstack.dev/machines/isolated), with release notes up to v2.3.2, 2027-01-01. Not run.
+
+### Do not mount anything under `/home/agent`
+
+The mount would create `/home/agent` as root before `hermes:sandbox:user` runs `useradd -m`, which does not take over an existing home folder. `agent` could then not open its own home. No script checks for this, so do not add such a mount in Compose.
+
+- **Checked:** reasoned from `scripts/hermes-sandbox.sh` and how `useradd` works, 2027-01-01. Not reproduced.
+
+### File tools can write only to `/opt/data` unless Compose says otherwise
+
+The Hermes image sets `HERMES_WRITE_SAFE_ROOT=/opt/data`. A service that does not override it gets `Write denied` in its sandbox, even in `/home/agent`. `hermes:sandbox:switch` only extends the variable when the service already sets it, and otherwise prints a warning with the line to add. `3d-printing` was the only service without it, until 2027-01-01.
+
+- **Checked:** the [v1.1.2 Dockerfile](https://github.com/NousResearch/hermes-agent/blob/v1.1.2/Dockerfile), 2027-01-01. Not checked in the running `hermes-3d-printing` container.
+
+### Backup and audit checks read Compose, not the VMs
+
+`hermes:backup`, `hermes:profile:export` and `hermes:audit` refuse to save in this repo or in folders that Compose mounts. They do not ask OrbStack, so they miss a mount that was added by hand, or one that was removed from Compose but is still in the VM. They also do not cover ordinary VMs without `isolated: true`, which see all the Mac's files.
+
+All three use the check in `scripts/hermes-private.sh`.
+
+- **Checked:** `scripts/hermes-backup.sh` and `scripts/hermes-audit.sh` with stand-ins for `docker`, `age` and `git`, 2027-01-01. Not run on the Mac.
+
+### The VM file scripts have not run with real `yq` or `orb`
+
+The tests used stand-ins for `yq`, `orb` and `docker`. Still to confirm on the Mac: the merge with yq v4, and `orb create -c` together with `--isolated` and `--mount`. Update this entry once they have been tried.
+
+- **Checked:** 2027-01-01.
+
 ## Kanban runs
+
+### An unattended run cannot run downloaded programs or inline Python
+
+A card's run has nobody to approve flagged commands. Running a file it just downloaded, `python3 -c`, and `execute_code` were all refused. Running a script file from `/home/agent` with `sh` worked. File tools also refuse paths outside `HERMES_WRITE_SAFE_ROOT`, including `/tmp`. If a test needs a tool such as `yq`, install it in the sandbox before the card starts. `git` was also missing from `hermes-sandbox`.
+
+- **Checked:** refusals during a card in `hermes-sandbox`, 2027-01-01. Hermes version not checked during that run.
 
 ### `kanban.dispatch_profiles` limits which profiles get cards
 

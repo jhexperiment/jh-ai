@@ -14,11 +14,13 @@ Times are your Mac's local time. Without them, it covers the last 24 hours. With
 
 This runs `scripts/hermes-audit.py` inside the container with `docker exec`. It exports the profile's sessions to a temp folder there, compares them with the agent's secrets, and deletes the temp folder. Only the masked result is saved on the Mac, in a new folder under `~/hermes-audit`. Use `--out <folder>` to save elsewhere.
 
+The script refuses this repo and any folder that an agent can see, using the same check as the backup. See [Refused folders](Backup.md#refused-folders) for the rules and what the check misses.
+
 An agent that can write to this repo could change the audit scripts. Before you trust a result, check that they match a version you reviewed:
 
 ```sh
-git status --short scripts/hermes-audit.sh scripts/hermes-audit.py package.json
-git log --oneline -- scripts/hermes-audit.sh scripts/hermes-audit.py
+git status --short scripts/hermes-audit.* scripts/hermes-private.sh package.json
+git log --oneline -- scripts/hermes-audit.* scripts/hermes-private.sh
 ```
 
 ## Read the result

@@ -1,0 +1,9 @@
+# Sandbox for the `modulo` agent, and for any profile that shares it.
+# Uses _defaults.yml as is. To change something, uncomment and edit.
+# Guide: docs/Hermes Agent/Installation.md#vm-files
+
+# machine:
+#   memory: 4G
+# cloud_init:
+#   packages:
+#     - jq

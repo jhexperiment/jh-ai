@@ -82,7 +82,9 @@ services:
       - "127.0.0.1:9123:9120"
     environment:
       <<: *hermes-env
-      # HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-3d-printing
+      HERMES_WRITE_SAFE_ROOT: /opt/data:/home/agent
+      # With the project mount below, use this instead:
+      # HERMES_WRITE_SAFE_ROOT: /opt/data:/workspace/AI-3d-printing:/home/agent
     volumes:
       - ${HERMES_DATA_DIR:-${HOME}/Projects/AI/.hermes}-3d-printing:/opt/data
       # - type: bind

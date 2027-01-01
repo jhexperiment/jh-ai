@@ -61,26 +61,25 @@ command -v docker >/dev/null 2>&1 || die "docker is required."
 
 config=$(docker compose -f "$COMPOSE_FILE" config --format json) ||
   die "Could not read docker/hermes/docker-compose.yml."
+# Line 1 is the agent's container. The rest are the Mac folders that agents can see.
 settings=$(printf '%s' "$config" | python3 -c '
-import json, os, sys
+import json, sys
 services = json.load(sys.stdin)["services"]
 name = (services.get(sys.argv[1]) or {}).get("container_name")
 if not name:
     sys.exit("No service named %s with a container_name in docker/hermes/docker-compose.yml. To list agents, run: pnpm hermes:agent:list" % sys.argv[1])
-# An agent must not be able to read or change the report.
-out = os.path.realpath(sys.argv[2])
-folders = [sys.argv[3]] + [v["source"] for s in services.values() for v in s.get("volumes", []) if v.get("type") == "bind"]
-path = out
-while True:
-    for folder in folders:
-        if os.path.exists(path) and os.path.exists(folder) and os.path.samefile(path, folder):
-            sys.exit("%s is inside %s, which an agent can see. Choose another folder." % (out, folder))
-    if path == os.path.dirname(path):
-        break
-    path = os.path.dirname(path)
 print(name)
-' "$AGENT" "$OUT" "$ROOT") || exit 1
-NAME=$settings
+for svc in services.values():
+    for vol in svc.get("volumes", []):
+        if vol.get("type") == "bind":
+            print(vol["source"])
+' "$AGENT") || exit 1
+NAME=$(printf '%s\n' "$settings" | sed -n 1p)
+AGENT_FOLDERS=$(printf '%s\n' "$settings" | sed 1d)
+
+# An agent must not be able to read or change the report.
+. "$ROOT/scripts/hermes-private.sh"
+require_private "$OUT"
 
 docker ps --format '{{.Names}}' | grep -qx -- "$NAME" ||
   die "Container $NAME is not running. Start it with: pnpm hermes:agent:start $AGENT"

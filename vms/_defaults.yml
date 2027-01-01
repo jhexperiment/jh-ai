@@ -1,0 +1,17 @@
+# Defaults for every VM created from a file in this folder.
+# <vm-name>.yml overrides single values and adds to lists.
+# Used only when a VM is created. Do not put secrets here.
+# Guide: docs/Hermes Agent/Installation.md#vm-files
+
+machine:
+  distro: ubuntu
+  # Without limits, a VM shares OrbStack's global limits. Examples:
+  # memory: 4G
+  # cpus: 2
+  # disk: 64G
+
+# Ordinary cloud-config: https://docs.cloud-init.io/en/latest/reference/examples.html
+cloud_init:
+  packages:
+    - git
+    - curl

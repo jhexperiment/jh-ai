@@ -52,6 +52,12 @@ With `terminal.backend ssh` and a host that does not resolve, `terminal`, `read_
 
 - **Checked:** called each tool under such a profile in the v1.1.2 source, with a `local` profile as the control, 2027-01-01. Not run in the real container.
 
+### Infisical Agent Vault does not carry Slack Socket Mode
+
+Its proxy does not support WebSockets or clients that only speak HTTP/2. Infisical's guide for the Hermes gateway also suggests `terminal.backend local`, which would undo our sandboxes. See [Agent Vault](Agent%20Vault.md).
+
+- **Checked:** Infisical's docs, 2027-01-01. Not run.
+
 ## OrbStack VM files
 
 Setup steps are in [VM files](Installation.md#vm-files).
@@ -112,11 +118,38 @@ In `hermes-sandbox`, `cron` runs and `agent` has lingering on, so its user servi
 
 - **Checked:** `systemctl is-active cron` and `loginctl show-user agent -p Linger` in `hermes-sandbox`, 2027-01-01.
 
-### The `.git` block has not run in a real sandbox
+### Which parts of the `.git` block have run in a real sandbox
 
-The sandbox side ran with real mounts in a private namespace, with stand-ins for `orb`, `docker` and `systemctl`. Still to confirm on the Mac: the three `hermes:sandbox:git:*` commands, and `check` after `orb restart`. Update this entry once they have been tried.
+- **First version (top-level `.git` only):** J H installed it in `hermes-sandbox`, and it survived a real restart. From inside as `agent`: the service is active and enabled, `ssh.service` requires it, `.git` is a read-only, mode-000 tmpfs, and SSH works. Not seen: the output of `git:check`, and whether `unblock` works.
+- **Second version (submodules, and `hermes:sandbox:restart`):** not run in a real sandbox yet. It was tested with real mounts on the Mac mount and on tmpfs, in a private namespace, with stand-ins for `orb`, `docker` and `systemctl`. This included an upgrade from the first version.
 
-- **Checked:** 2027-01-01.
+Update this entry once the second version has run.
+
+- **Checked:** 2026-12-31 (HST) by `default` for the first version, 2027-01-01 for the second.
+
+### Covering the `.git` file of a submodule
+
+`packages/openclaw/.git` is a file (`gitdir: ../../.git/modules/packages/openclaw`), so its data is already under the cover of the top-level `.git`. The file itself matters because `git status` in the parent project also runs Git in submodules, and would use a planted repository.
+
+- A tmpfs cannot cover a file. A bind mount of an empty, mode-000 file can. Writing to it, deleting it or renaming over it then fails.
+- That is not enough: renaming a folder above it still works. Each folder from the project down to the submodule must be mounted on itself, and then those renames fail too.
+- Across such a mount, a move becomes a copy and a hard link fails.
+- To read a file under its cover, bind its folder in a new mount namespace (`unshare -m`). A plain bind does not include the mounts inside.
+- A process that was already working in the folder is outside the new mounts and can still write to the file. `check` reads under the cover for this reason.
+- **Checked:** scratch folders on the Mac mount and `scripts/hermes-sandbox.sh` with `unshare -Urm`, util-linux 2.41.3, 2027-01-01. Not tested: how the covers react when a submodule is changed on the Mac while the sandbox runs.
+
+### Test mounts with shared propagation
+
+Mounts in the real sandbox are `shared`, but `unshare -m` makes them private, which hides problems. With shared mounts, a folder mounted on itself joins the same peer group, so each level doubles the number of mounts below it. `mount --make-private` followed by `--make-shared` gives the new mount its own group and stops this.
+
+- **Do instead:** run `mount --make-rshared /` first inside the test namespace. It also still contains the live covers, so give test mounts a different source name.
+- **Checked:** `/proc/self/mountinfo` in `hermes-sandbox` and in a test namespace, kernel 7.3.7-orbstack, 2027-01-01.
+
+### `find -mindepth` also turns off `-prune`
+
+`find DIR -mindepth 2 -name .git -prune` still searches `DIR/.git`, because tests and actions are skipped above that depth. Leave `-mindepth` out and drop the unwanted result afterward.
+
+- **Checked:** findutils 4.10.0, 2027-01-01.
 
 ### The VM file scripts have not run with real `yq` or `orb`
 
@@ -130,7 +163,7 @@ The tests used stand-ins for `yq`, `orb` and `docker`. Still to confirm on the M
 
 A card's run has nobody to approve flagged commands. Running a file it just downloaded, `python3 -c`, and `execute_code` were all refused. Running a script file from `/home/agent` with `sh` worked. File tools also refuse paths outside `HERMES_WRITE_SAFE_ROOT`, including `/tmp`. If a test needs a tool such as `yq`, install it in the sandbox before the card starts. `git` was also missing from `hermes-sandbox`.
 
-Shell heredocs and `rm -rf` are refused too. Create files with `write_file`.
+Shell heredocs, recursive deletes and `find -exec rm` are refused too. Create files with `write_file`, and delete test files by name with `rm` and `rmdir`. Scratch data on a tmpfs in a private namespace needs no cleanup.
 
 - **Checked:** refusals during a card in `hermes-sandbox`, 2027-01-01. Hermes version not checked during that run.
 

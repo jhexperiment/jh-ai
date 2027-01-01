@@ -107,12 +107,15 @@ for vol in svc.get("volumes", []):
     target = vol.get("target") or ""
     source = vol.get("source") or ""
     if vol.get("type") == "bind" and target != "/opt/data" and source and target:
+        if any(char in source + target for char in "\t\n"):
+            sys.exit(6)
         print(source + "\t" + target)
 ' "$AGENT" "$DEDICATED_PROFILE") || {
   case $? in
     3) die "No '$AGENT' service in docker/hermes/docker-compose.yml. Add one first (see docs/Hermes Agent/Docker.md)." ;;
     4) die "Service '$AGENT' needs a container_name." ;;
     5) die "A sandbox for profile '$PROFILE' would clash with another agent's sandbox name. Rename the profile, or give it its own container." ;;
+    6) die "A project path of '$AGENT' in docker/hermes/docker-compose.yml contains a tab or a newline. Rename the folder." ;;
     *) die "Could not read docker/hermes/docker-compose.yml." ;;
   esac
 }
@@ -158,7 +161,7 @@ machine_running() {
 }
 
 require_machine() {
-  machine_exists || die "Sandbox $SANDBOX does not exist. Run: pnpm hermes:sandbox:create $AGENT${PROFILE:+ -p $PROFILE}"
+  machine_exists || die "Sandbox $SANDBOX does not exist. Run: pnpm hermes:sandbox:create $AGENT${DEDICATED_PROFILE:+ -p $DEDICATED_PROFILE}"
   machine_running || orb start "$SANDBOX" >/dev/null
 }
 
@@ -425,9 +428,283 @@ setup_firewall() {
 }
 
 # A project mounted from the Mac shares its .git, where an agent could plant a hook
-# that later runs on the Mac. This service covers .git with an empty, read-only
-# folder. It runs before cron and user services, and SSH does not start without it.
+# that later runs on the Mac. This service covers every .git in the project: folders
+# with an empty, read-only tmpfs, and the .git files of submodules with an empty file.
+# It runs before cron and user services, and SSH does not start without it.
 GIT_BLOCK=hermes-sandbox-git-block
+
+# The program that runs in the sandbox. It is installed for start and stop. The other
+# commands only look, and run from here, so they also work with an older install.
+git_helper() {
+  cat <<'HELPER'
+#!/bin/sh
+# Installed by scripts/hermes-sandbox.sh in jh-ai. The service uses start and stop.
+LC_ALL=C
+export LC_ALL
+CONF=/etc/hermes-sandbox-git-block.conf     # one mounted project per line
+NESTED=/etc/hermes-sandbox-git-block.nested # file|dir <tab> project <tab> .git path
+EMPTY=/etc/hermes-sandbox-git-block.empty   # covers .git files
+SOURCE=hermes-git-block
+TAB=$(printf '\t')
+
+# Anything not on the sandbox's own disk counts as the Mac. A clone on the sandbox
+# disk needs its own .git and cannot reach the Mac.
+from_mac() {
+  [ -d "$1" ] && [ "$(findmnt -n -o TARGET -T "$1")" != / ]
+}
+
+covered_dir() {
+  [ "$(stat -f -c %T "$1" 2>/dev/null)" = tmpfs ] && [ "$(stat -c %a "$1")" = 0 ]
+}
+
+covered() {
+  covered_dir "$1" || { [ -f "$EMPTY" ] && [ "$1" -ef "$EMPTY" ]; }
+}
+
+# The ID of the mount that a folder is reached through.
+mount_id() {
+  awk '/^mnt_id/ { print $2 }' /proc/self/fdinfo/0 < "$1"
+}
+
+# Folders between the project and a .git, from the top down.
+parents() {
+  dir=$1
+  rest=${2#"$1"/}
+  while :; do
+    case "$rest" in */*) ;; *) break ;; esac
+    dir=$dir/${rest%%/*}
+    rest=${rest#*/}
+    printf '%s\n' "$dir"
+  done
+}
+
+pinned() {
+  [ "$(mount_id "$1")" != "$(mount_id "${1%/*}")" ]
+}
+
+all_pinned() {
+  parents "$1" "$2" | while IFS= read -r dir; do
+    pinned "$dir" || exit 1
+  done
+}
+
+# A mounted folder cannot be renamed or deleted, so a submodule cannot be moved away
+# and replaced. --rbind keeps mounts inside it in view. In a shared peer group, every
+# level would double the number of mounts below it, so each pin gets its own group.
+pin() {
+  pinned "$1" && return 0
+  mount --rbind "$1" "$1" && mount --make-private "$1" && mount --make-shared "$1" && pinned "$1"
+}
+
+cover_dir() {
+  covered_dir "$1" && return 0
+  mount -t tmpfs -o ro,mode=000 "$SOURCE" "$1" && covered_dir "$1"
+}
+
+cover_file() {
+  covered "$1" && return 0
+  [ -f "$EMPTY" ] || { : > "$EMPTY" && chmod 000 "$EMPTY"; }
+  mount -o bind,ro "$EMPTY" "$1" && covered "$1"
+}
+
+# No part of the path may be a symlink, which could lead out of the project.
+real_path() {
+  [ ! -L "$2" ] || return 1
+  parents "$1" "$2" | while IFS= read -r dir; do
+    [ -d "$dir" ] && [ ! -L "$dir" ] || exit 1
+  done
+}
+
+cover_nested() {
+  if ! real_path "$1" "$2" || { [ ! -f "$2" ] && [ ! -d "$2" ]; }; then
+    # Removed or changed on the Mac. This must not keep SSH off.
+    printf 'WARNING: %s is gone. Skipped.\n' "$2" >&2
+    return 0
+  fi
+  parents "$1" "$2" | while IFS= read -r dir; do
+    pin "$dir" || exit 1
+  done || return 1
+  if [ -d "$2" ]; then cover_dir "$2"; else cover_file "$2"; fi
+}
+
+# Print the mounts of this service, newest first. A pin is a folder in a listed
+# project that is mounted on itself.
+our_mounts() {
+  PROJECTS=$(cat "$CONF" 2>/dev/null) awk '
+    function plain(s) {
+      gsub(/\\040/, " ", s); gsub(/\\043/, "#", s); gsub(/\\134/, "\\", s)
+      return s
+    }
+    function in_project(path,   i) {
+      for (i = 1; i <= count; i++) if (path == project[i]) return 0
+      for (i = 1; i <= count; i++) if (project[i] != "" && index(path, project[i] "/") == 1) return 1
+      return 0
+    }
+    BEGIN { count = split(ENVIRON["PROJECTS"], project, "\n") }
+    {
+      id[NR] = $1; up[NR] = $2; dev[$1] = $3; root[$1] = $4; point[$1] = $5
+      for (i = 7; $i != "-"; i++);
+      cover[$1] = ($(i + 1) == "tmpfs" && $(i + 2) == "hermes-git-block") || $4 ~ /\/hermes-sandbox-git-block\.empty(\/\/deleted)?$/
+    }
+    END {
+      for (n = NR; n > 0; n--) {
+        m = id[n]; p = up[n]; ours = cover[m]
+        if (!ours && (p in point) && dev[m] == dev[p] && in_project(plain(point[m]))) {
+          base = root[p] == "/" ? "" : root[p]
+          at = point[p] == "/" ? "" : point[p]
+          ours = point[m] == point[p] ? root[m] == root[p] : index(point[m], at "/") == 1 && root[m] == base substr(point[m], length(at) + 1)
+        }
+        if (ours) print plain(point[m])
+      }
+    }
+  ' /proc/self/mountinfo
+}
+
+# Lazy, because the agent may be working in a pinned folder. A mount that is hidden
+# under another one comes free in a later round.
+uncover_all() {
+  while :; do
+    left=$(our_mounts)
+    [ -n "$left" ] || return 0
+    printf '%s\n' "$left" | {
+      removed=1
+      while IFS= read -r path; do
+        umount -l "$path" 2>/dev/null && removed=0
+      done
+      exit "$removed"
+    } || { printf 'Could not unmount:\n%s\n' "$left" >&2; return 1; }
+  done
+}
+
+# Read a .git file, also when it is covered: a bind of its folder in a private mount
+# namespace shows what is under the cover. A NUL byte becomes \001, which link_ok refuses.
+read_link() {
+  unshare -m sh -c '
+    mount --bind "$1" /mnt && [ -f "/mnt/$2" ] && [ ! -L "/mnt/$2" ] &&
+      [ "$(stat -c %s "/mnt/$2")" -le 4096 ] && tr "\000" "\001" < "/mnt/$2"
+  ' sh "${1%/*}" "${1##*/}"
+}
+
+# Git writes "gitdir: ", one ../ for each folder up to the project, and a path in .git.
+# Linked worktrees can have a full path instead. Anything else is refused, so that
+# symlinks and ".." cannot lead out of the project's own .git.
+link_ok() { # source target path
+  text=$(read_link "$3") || return 1
+  case "$text" in
+    *[[:cntrl:]]*) return 1 ;;
+    "gitdir: "*) link=${text#"gitdir: "} ;;
+    *) return 1 ;;
+  esac
+  up=$(parents "$2" "$3" | while IFS= read -r dir; do printf '../'; done)
+  for base in "$up" "$1/" "$2/"; do
+    case "$link" in
+      "$base.git/"?*)
+        case "/${link#"$base.git/"}/" in */../*) return 1 ;; esac
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+yes_no() {
+  if "$@"; then echo yes; else echo no; fi
+}
+
+line() {
+  printf '%s\t%s\t%s\t%s\t%s\n' "$@"
+}
+
+# macOS ignores case, so .GIT counts too.
+scan_nested() { # source target
+  odd="*[$TAB
+]*"
+  find "$2" -ignore_readdir_race -iname .git -prune -path "$odd" -print0 |
+    tr '\n\t\000' '??\n' | while IFS= read -r path; do
+      line badname no no "$2" "$path"
+    done
+  found=$(find "$2" -ignore_readdir_race -iname .git -prune ! -path "$odd" -print) ||
+    line unreadable no no "$2" "$2"
+  [ -n "$found" ] || return 0
+  printf '%s\n' "$found" | while IFS= read -r path; do
+    [ "${path%/*}" != "$2" ] || continue # the project's own .git
+    # A project mounted inside this one is scanned by itself.
+    printf '%s\n' "$input" | while IFS=$TAB read -r _ other; do
+      case "$other" in "$2"/*) case "$path" in "$other"/*) exit 1 ;; esac ;; esac
+    done || continue
+    if [ -L "$path" ]; then kind=other
+    elif [ -d "$path" ]; then kind=dir
+    elif [ ! -f "$path" ]; then kind=other
+    elif link_ok "$1" "$2" "$path"; then kind=file
+    else kind=foreign
+    fi
+    line "$kind" "$(yes_no covered "$path")" "$(yes_no all_pinned "$2" "$path")" "$2" "$path"
+  done
+}
+
+failed=0
+case "${1:-}" in
+  start)
+    while IFS= read -r target; do
+      git="$target/.git"
+      if ! from_mac "$target"; then
+        printf '%s is not mounted from the Mac. Skipped.\n' "$target"
+        continue
+      fi
+      covered_dir "$git" && continue
+      if [ -L "$git" ] || [ ! -d "$git" ]; then
+        printf '%s is missing or not a directory.\n' "$git" >&2
+        failed=1
+        continue
+      fi
+      cover_dir "$git" || failed=1
+    done < "$CONF"
+    if [ -e "$NESTED" ]; then
+      while IFS=$TAB read -r kind target path; do
+        from_mac "$target" || continue
+        cover_nested "$target" "$path" || failed=1
+      done < "$NESTED"
+    fi
+    ;;
+  stop)
+    uncover_all || failed=1
+    # The first, hand-made version of the block used another source name.
+    if [ -e "$CONF" ]; then
+      while IFS= read -r target; do
+        while covered_dir "$target/.git"; do
+          umount "$target/.git" || { failed=1; break; }
+        done
+      done < "$CONF"
+    fi
+    ;;
+  # Read "source <tab> project" lines. Print "state, covered, pinned, project, path".
+  # Project states: local (not from the Mac), absent, no-git, or mac. With scan, also
+  # one line for each other .git: file, dir, foreign (a file that points outside the
+  # project's .git), other (a symlink or a special file), badname or unreadable.
+  projects | scan)
+    input=$(cat)
+    printf '%s\n' "$input" | while IFS=$TAB read -r source target; do
+      [ -n "$target" ] || continue
+      git="$target/.git"
+      if [ ! -d "$target" ]; then state=absent
+      elif ! from_mac "$target"; then state=local
+      elif [ -L "$git" ] || [ ! -d "$git" ]; then state=no-git
+      else state=mac
+      fi
+      line "$state" "$(yes_no covered_dir "$git")" yes "$target" "$git"
+      if [ "$1" = scan ] && [ "$state" = mac ]; then
+        scan_nested "$source" "$target"
+      fi
+    done
+    ;;
+  *)
+    echo "Usage: $0 start|stop" >&2
+    exit 2
+    ;;
+esac
+exit "$failed"
+HELPER
+}
 
 git_targets() {
   if [ "$AUTO_MOUNT" = 1 ]; then
@@ -444,108 +721,111 @@ git_block_installed() {
   sandbox_root "test -e /etc/systemd/system/$GIT_BLOCK.service"
 }
 
-# Print "<state><tab><project>" for each project. States: local (not from the Mac),
-# absent, no-git, or mac. Anything not on the sandbox's own disk counts as the Mac.
-git_project_states() {
-  git_targets | orb -m "$SANDBOX" -u root sh -c '
-    while IFS= read -r target; do
-      if [ ! -d "$target" ]; then state=absent
-      elif [ "$(findmnt -n -o TARGET -T "$target")" = / ]; then state=local
-      elif [ -L "$target/.git" ] || [ ! -d "$target/.git" ]; then state=no-git
-      else state=mac
-      fi
-      printf "%s\t%s\n" "$state" "$target"
-    done
-  '
+# Usage: git_look projects|scan. See the helper for the output.
+git_look() {
+  if [ "$AUTO_MOUNT" = 1 ]; then
+    printf '%s\n' "$MOUNTS" | orb -m "$SANDBOX" -u root sh -c "$(git_helper)" "$GIT_BLOCK" "$1"
+  fi
+}
+
+# The nested .git paths that the installed block covers. Older versions have no list.
+git_nested_list() {
+  orb -m "$SANDBOX" -u root sh -c 'if [ -e "$1" ]; then cat "$1"; fi' sh "/etc/$GIT_BLOCK.nested" </dev/null
 }
 
 # Test as the agent, without writing: a failed block would expose the real .git.
+# Reads paths and prints "<state><tab><path>".
 git_agent_states() {
   orb -m "$SANDBOX" -u "$SANDBOX_USER" sh -c '
-    while IFS= read -r target; do
-      git="$target/.git"
-      if ls -A "$git" >/dev/null 2>&1 || [ -r "$git" ] || [ -w "$git" ] || [ -x "$git" ]; then state=open
-      elif [ -d "$git" ]; then state=blocked
+    while IFS= read -r git; do
+      if [ -r "$git" ] || [ -w "$git" ] || [ -x "$git" ]; then state=open
+      elif [ -d "$git" ] && ls -A "$git" >/dev/null 2>&1; then state=open
+      elif [ -f "$git" ] && cat "$git" >/dev/null 2>&1; then state=open
+      elif [ -d "$git" ] || [ -f "$git" ]; then state=blocked
       else state=missing
       fi
-      printf "%s\t%s\n" "$state" "$target"
+      printf "%s\t%s\n" "$state" "$git"
     done
   '
 }
 
-# Takes projects on stdin. Succeeds only if the agent is kept out of every .git.
-git_agent_blocked() {
-  wanted=$(cat)
-  [ -n "$wanted" ] || return 1
-  states=$(printf '%s\n' "$wanted" | git_agent_states) || states=""
+# Usage: git_all_blocked <scan> <nested list>. Succeeds only if every .git is on the
+# list and covered, its parent folders are pinned, and the agent cannot open it.
+git_all_blocked() {
+  tab=$(printf '\t')
+  states=$(printf '%s\n' "$1" | cut -f 5 | git_agent_states) || states=""
   blocked=0
-  while IFS= read -r target; do
-    if printf '%s\n' "$states" | grep -qxF -- "blocked$(printf '\t')$target"; then
-      echo "blocked $target/.git"
-    else
-      echo "NOT BLOCKED $target/.git" >&2
+  while IFS=$tab read -r state covered pinned project path; do
+    problem=""
+    case "$state" in
+      "" | absent | local) continue ;;
+      mac) ;;
+      no-git) problem="it is missing or is not a folder" ;;
+      badname) problem="its path contains a tab or a newline" ;;
+      unreadable) problem="some folders in it could not be searched" ;;
+      *)
+        if ! printf '%s\n' "$2" | cut -f 3 | grep -qxF -- "$path"; then
+          problem="it is new since you last ran block. If you did not create it, delete it on your Mac and do not run Git there"
+        elif [ "$state" = foreign ]; then
+          problem="it does not point inside $project/.git, so it may have been tampered with"
+        elif ! printf '%s\n' "$2" | grep -qxF -- "$state$tab$project$tab$path"; then
+          problem="it changed between a file and a folder, so it may have been tampered with"
+        fi
+        ;;
+    esac
+    if [ -n "$problem" ]; then :
+    elif [ "$covered" != yes ]; then problem="it has no cover"
+    elif [ "$pinned" != yes ]; then problem="its parent folders can be renamed"
+    elif ! printf '%s\n' "$states" | grep -qxF -- "blocked$tab$path"; then problem="the agent can open it"
+    fi
+    if [ -n "$problem" ]; then
+      printf 'NOT BLOCKED %s: %s.\n' "$path" "$problem" >&2
       blocked=1
+    else
+      printf 'blocked %s\n' "$path"
     fi
   done <<EOF
-$wanted
+$1
+EOF
+  while IFS=$tab read -r _ project path; do
+    [ -n "$path" ] || continue
+    printf '%s\n' "$1" | cut -f 1,4 | grep -qxF -- "mac$tab$project" || continue
+    printf '%s\n' "$1" | cut -f 5 | grep -qxF -- "$path" && continue
+    printf 'MISSING %s: it was covered before. If you removed it on your Mac, run block again.\n' "$path" >&2
+    blocked=1
+  done <<EOF
+$2
 EOF
   return "$blocked"
 }
 
-# Nothing makes SSH depend on the service yet, so a failure here cannot lock it out.
+# Arguments: projects, nested list. Writes only new files and renames them, so the
+# block that is already installed keeps working. The old ones are kept for a rollback.
+# On a first install nothing makes SSH depend on the service yet.
 install_git_block() {
-  printf '%s\n' "$1" | orb -m "$SANDBOX" -u root sh -c '
+  {
+    printf '%s\n' "$1" | sed 's/^/project:/'
+    [ -z "$2" ] || printf '%s\n' "$2" | sed 's/^/nested:/'
+  } | orb -m "$SANDBOX" -u root sh -c '
     set -eu
     name=hermes-sandbox-git-block
-    cat > "/etc/$name.conf"
-    cat > "/usr/local/sbin/$name" <<"HELPER"
-#!/bin/sh
-# Installed by scripts/hermes-sandbox.sh in jh-ai. Usage: start | stop
-LIST=/etc/hermes-sandbox-git-block.conf
-SOURCE=hermes-git-block
-
-covered() {
-  [ "$(stat -f -c %T "$1" 2>/dev/null)" = tmpfs ] && [ "$(stat -c %a "$1")" = 0 ]
-}
-
-failed=0
-case "${1:-}" in
-  start)
-    while IFS= read -r target; do
-      git="$target/.git"
-      # A clone on the sandbox disk needs its own .git and cannot reach the Mac.
-      if [ ! -d "$target" ] || [ "$(findmnt -n -o TARGET -T "$target")" = / ]; then
-        echo "$target is not mounted from the Mac. Skipped."
-        continue
-      fi
-      covered "$git" && continue
-      if [ -L "$git" ] || [ ! -d "$git" ]; then
-        echo "$git is missing or not a directory." >&2
-        failed=1
-        continue
-      fi
-      mount -t tmpfs -o ro,mode=000 "$SOURCE" "$git" && covered "$git" || failed=1
-    done < "$LIST"
-    ;;
-  stop)
-    while IFS= read -r target; do
-      while covered "$target/.git"; do
-        umount "$target/.git" || { failed=1; break; }
-      done
-    done < "$LIST"
-    # A cover follows a .git folder that was renamed on the Mac.
-    for mounted in $(findmnt -rn -S "$SOURCE" -o TARGET); do
-      umount "$(printf "%b" "$mounted")" || failed=1
+    conf=/etc/$name.conf nested=/etc/$name.nested empty=/etc/$name.empty helper=/usr/local/sbin/$name
+    input=$(cat)
+    for file in "$conf" "$nested" "$helper"; do
+      rm -f "$file.old"
+      [ ! -e "$file" ] || cp -p "$file" "$file.old"
     done
-    ;;
-  *)
-    echo "Usage: $0 start|stop" >&2
-    exit 2
-    ;;
-esac
-exit "$failed"
-HELPER
-    chmod 755 "/usr/local/sbin/$name"
+    # Covers in use are this same file, so never replace it.
+    [ -f "$empty" ] || : > "$empty"
+    chown root:root "$empty"
+    chmod 000 "$empty"
+    printf "%s\n" "$input" | sed -n "s/^nested://p" > "$nested.new"
+    printf "%s\n" "$1" > "$helper.new"
+    printf "%s\n" "$input" | sed -n "s/^project://p" > "$conf.new"
+    chmod 755 "$helper.new"
+    mv -f "$nested.new" "$nested"
+    mv -f "$helper.new" "$helper"
+    mv -f "$conf.new" "$conf"
     cat > "/etc/systemd/system/$name.service" <<"UNIT"
 [Unit]
 Description=Hide .git of projects mounted from the Mac
@@ -574,9 +854,9 @@ UNIT
     # SSH connections after a failed start can use up the service start limit.
     systemctl reset-failed "$name.service" 2>/dev/null || true
     systemctl start "$name.service"
-    # The service may have been running already, with an older project list.
-    "/usr/local/sbin/$name" start
-  '
+    # The service may have been running already, with an older list.
+    "$helper" start
+  ' sh "$(git_helper)"
 }
 
 # Gate ssh.service only. ssh.socket may still listen, but it can only start
@@ -595,6 +875,7 @@ DROPIN
     systemctl enable "$name.service"
     systemctl reset-failed ssh.service ssh.socket 2>/dev/null || true
     systemctl start ssh.service
+    rm -f "/etc/$name.conf.old" "/etc/$name.nested.old" "/usr/local/sbin/$name.old"
   ' </dev/null
 }
 
@@ -614,22 +895,44 @@ remove_git_block() {
       [ -e "/etc/systemd/system/$unit" ] || continue
       systemctl stop "$unit" || failed=1
     done
-    if [ -x "/usr/local/sbin/$name" ] && [ -e "/etc/$name.conf" ]; then
-      "/usr/local/sbin/$name" stop || failed=1
-    fi
-    rm -f "/etc/systemd/system/$name.service" "/etc/systemd/system/$old" \
-      "/usr/local/sbin/$name" "/etc/$name.conf" || failed=1
+    sh -c "$1" "$name" stop || failed=1
+    rm -f "/etc/systemd/system/$name.service" "/etc/systemd/system/$old" || failed=1
+    for file in "/etc/$name.conf" "/etc/$name.nested" "/etc/$name.empty" "/usr/local/sbin/$name"; do
+      rm -f "$file" "$file.old" "$file.new" || failed=1
+    done
     systemctl daemon-reload || failed=1
     systemctl reset-failed "$name.service" "$old" ssh.service ssh.socket 2>/dev/null
     if systemctl cat ssh.service >/dev/null 2>&1; then
       systemctl start ssh.service || failed=1
     fi
     exit "$failed"
+  ' sh "$(git_helper)" </dev/null
+}
+
+# Put back the version from before a failed update. New covers stay, which is harmless.
+restore_git_block() {
+  orb -m "$SANDBOX" -u root sh -c '
+    name=hermes-sandbox-git-block
+    failed=0
+    for file in "/etc/$name.conf" "/etc/$name.nested" "/usr/local/sbin/$name"; do
+      rm -f "$file.new"
+      if [ -e "$file.old" ]; then mv -f "$file.old" "$file" || failed=1
+      elif [ "$file" = "/etc/$name.nested" ]; then rm -f "$file" || failed=1
+      fi
+    done
+    exit "$failed"
   ' </dev/null
 }
 
+# Usage: abort_git_block <had a block before: 0|1> <message>
 abort_git_block() {
-  echo "$1 Removing the block again." >&2
+  if [ "$1" = 1 ]; then
+    echo "$2 Going back to the block that was there before." >&2
+    restore_git_block ||
+      die "Could not restore it completely. Before you restart $SANDBOX, run: pnpm hermes:sandbox:git:unblock $AGENT$shared_args"
+    die "The block in $SANDBOX was NOT updated. Nothing was uncovered. Check it with: pnpm hermes:sandbox:git:check $AGENT$shared_args"
+  fi
+  echo "$2 Removing the block again." >&2
   remove_git_block ||
     die "Could not remove it completely. Before you restart $SANDBOX, run: pnpm hermes:sandbox:git:unblock $AGENT$shared_args"
   die "The .git folders in $SANDBOX are NOT blocked. SSH does not depend on the block."
@@ -658,29 +961,38 @@ check_git_block() {
     echo "The $GIT_BLOCK service in $SANDBOX is not running, or SSH does not wait for it." >&2
     result=1
   fi
-  projects=$(git_project_states) || return 1
-  printf '%s\n' "$projects" | awk -F '\t' '
-    $1 == "local" || $1 == "absent" { print $2 " is not mounted from your Mac, so it is not blocked" }'
-  on_mac=$(printf '%s\n' "$projects" | awk -F '\t' '$1 == "mac" || $1 == "no-git" { print $2 }')
-  if [ -z "$on_mac" ]; then
+  found=$(git_look scan) || return 1
+  listed=$(git_nested_list) || return 1
+  printf '%s\n' "$found" | awk -F '\t' '
+    $1 == "local" || $1 == "absent" { print $4 " is not mounted from your Mac, so it is not blocked" }'
+  if ! printf '%s\n' "$found" | grep -Eq '^(mac|no-git)'; then
     echo "No project in $SANDBOX is mounted from your Mac." >&2
     return 1
   fi
-  printf '%s\n' "$on_mac" | git_agent_blocked || result=1
+  git_all_blocked "$found" "$listed" || result=1
   return "$result"
 }
 
 # The block fails at the next start if a listed project has no .git folder, and
-# then SSH stays off. Catch that on the Mac before a restart.
+# then SSH stays off. Catch that on the Mac before a restart. A missing submodule is
+# only skipped, so it gets a warning.
 check_git_before_restart() {
   git_block_installed || return 0
   listed=$(orb -m "$SANDBOX" -u root cat "/etc/$GIT_BLOCK.conf" </dev/null) || die "Could not read the .git block settings in $SANDBOX."
+  nested=$(git_nested_list) || die "Could not read the .git block settings in $SANDBOX."
   while IFS=$(printf '\t') read -r source target; do
     [ -n "$source" ] || continue
     printf '%s\n' "$listed" | grep -qxF -- "$target" || continue
     if [ -L "$source/.git" ] || [ ! -d "$source/.git" ]; then
       die "$source has no .git folder, so the .git block would keep SSH off after a restart. Restore it, or run: pnpm hermes:sandbox:git:unblock $AGENT$shared_args"
     fi
+    while IFS=$(printf '\t') read -r _ project path; do
+      [ "$project" = "$target" ] || continue
+      [ -e "$source${path#"$target"}" ] ||
+        printf 'WARNING: %s is gone, so the .git block will skip it.\n' "$source${path#"$target"}" >&2
+    done <<NESTED
+$nested
+NESTED
   done <<EOF
 $MOUNTS
 EOF
@@ -691,7 +1003,18 @@ check_git_after_restart() {
   # A profile sandbox or --no-mount has no projects to check.
   [ -n "$(git_targets)" ] || return 0
   check_git_block ||
-    die "$SANDBOX restarted, but the .git block does not cover every mounted project. Run: pnpm hermes:sandbox:git:block $AGENT$shared_args"
+    die "$SANDBOX restarted, but the .git block does not cover everything. Look into the lines above, then run: pnpm hermes:sandbox:git:block $AGENT$shared_args"
+}
+
+# Agents connect over SSH, which starts later than the commands that orb runs.
+wait_ssh() {
+  sandbox_root 'systemctl cat ssh.service' || return 0
+  tries=0
+  until sandbox_root 'systemctl is-active ssh.service || systemctl is-active ssh.socket'; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 30 ] || die "$SANDBOX is running, but SSH did not start. See Troubleshooting in docs/Hermes Agent/Installation.md."
+    sleep 1
+  done
 }
 
 case "$cmd" in
@@ -765,6 +1088,23 @@ EOF
     check_git_before_restart
     setup_firewall
     check_git_after_restart
+    ;;
+  restart)
+    if machine_exists && machine_running; then
+      # Do not wait here: a sandbox that hangs is a reason to restart it.
+      if sandbox_root true; then
+        check_git_before_restart
+      else
+        echo "WARNING: $SANDBOX does not respond, so the .git block was not checked before the restart." >&2
+      fi
+      orb restart "$SANDBOX"
+    else
+      require_machine
+    fi
+    wait_machine
+    check_git_after_restart
+    wait_ssh
+    echo "Sandbox $SANDBOX is ready."
     ;;
   key)
     require_running
@@ -891,7 +1231,7 @@ EOF
     require_machine
     [ -n "$MOUNTS" ] || die "No project path for $AGENT in docker/hermes/docker-compose.yml."
     wait_machine
-    if git_block_installed && git_project_states | grep -q "^mac"; then
+    if git_block_installed && git_look projects | grep -q "^mac"; then
       die "The project in $SANDBOX is mounted from your Mac and its .git is blocked. Clone only into a sandbox without mounts."
     fi
     while IFS=$(printf '\t') read -r source target; do
@@ -907,39 +1247,74 @@ EOF
     require_machine
     wait_machine
     sandbox_root "id -u $SANDBOX_USER" || die "$SANDBOX has no '$SANDBOX_USER' user yet. Run: pnpm hermes:sandbox:user $AGENT${PROFILE:+ -p $PROFILE}"
-    projects=$(git_project_states) || die "Could not read the projects in $SANDBOX. Nothing was changed."
-    to_block=""
-    while IFS=$(printf '\t') read -r state target; do
+    found=$(git_look scan) || die "Could not read the projects in $SANDBOX. Nothing was changed."
+    had_block=0
+    listed=""
+    if git_block_installed; then
+      had_block=1
+      listed=$(git_nested_list) || die "Could not read the .git block settings in $SANDBOX. Nothing was changed."
+    fi
+    projects=""
+    nested=""
+    new_repos=""
+    refused=0
+    refuse() {
+      printf 'Cannot block %s: %s.\n' "$1" "$2" >&2
+      refused=1
+    }
+    while IFS=$(printf '\t') read -r state _ _ project path; do
+      entry=$(printf '%s\t%s\t%s' "$state" "$project" "$path")
       case "$state" in
-        mac) to_block="$to_block$target
+        mac) projects="$projects$project
 " ;;
-        no-git) die "$target/.git is missing or is not a folder, so it cannot be blocked. Nothing was changed." ;;
-        *) echo "Skipping $target: it is not mounted from your Mac." ;;
+        file | dir)
+          nested="$nested$entry
+"
+          if [ "$state" = dir ] && ! printf '%s\n' "$listed" | grep -qxF -- "$entry"; then
+            new_repos="$new_repos  $path
+"
+          fi
+          ;;
+        no-git) refuse "$path" "it is missing or is not a folder" ;;
+        foreign) refuse "$path" "it does not point inside $project/.git. An agent may have changed it. Compare it with the original on your Mac" ;;
+        other) refuse "$path" "it is a symlink or a special file" ;;
+        badname) refuse "$path" "its path contains a tab or a newline" ;;
+        unreadable) refuse "$path" "some folders in it could not be searched" ;;
+        *) echo "Skipping $project: it is not mounted from your Mac." ;;
       esac
     done <<EOF
-$projects
+$found
 EOF
-    to_block=${to_block%?}
-    [ -n "$to_block" ] || die "No project in $SANDBOX is mounted from your Mac. A clone needs its own .git, so there is nothing to block. Nothing was changed."
-    install_git_block "$to_block" || abort_git_block "Installing the .git block failed."
-    printf '%s\n' "$to_block" | git_agent_blocked || abort_git_block "The agent can still open .git."
-    enable_git_block || abort_git_block "SSH could not be made to wait for the .git block."
+    [ "$refused" = 0 ] || die "Nothing was changed."
+    projects=${projects%?}
+    nested=${nested%?}
+    [ -n "$projects" ] || die "No project in $SANDBOX is mounted from your Mac. A clone needs its own .git, so there is nothing to block. Nothing was changed."
+    install_git_block "$projects" "$nested" || abort_git_block "$had_block" "Installing the .git block failed."
+    found=$(git_look scan) || abort_git_block "$had_block" "The .git block could not be checked."
+    git_all_blocked "$found" "$nested" || abort_git_block "$had_block" "Not every .git is blocked."
+    enable_git_block || abort_git_block "$had_block" "SSH could not be made to wait for the .git block."
     echo "The .git block is on in $SANDBOX. Git does not work there for these projects."
-    echo "Programs that were already running may still have .git open. Restart once to end them, then check:"
-    echo "  orb restart $SANDBOX"
-    echo "  pnpm hermes:sandbox:git:check $AGENT$shared_args"
+    if [ -n "$new_repos" ]; then
+      echo
+      echo "WARNING: these are separate repositories, and they were not blocked before:"
+      printf '%s' "$new_repos"
+      echo "If you did not create one of them, do not run Git or open an editor there. Delete it on your Mac."
+      echo
+    fi
+    echo "Programs that were already running may still have .git open. Restart once to end them. This also checks the block:"
+    echo "  pnpm hermes:sandbox:restart $AGENT$shared_args"
     ;;
   git-check)
     require_git_targets
     require_machine
     wait_machine
-    check_git_block || die "The .git block in $SANDBOX is NOT fully working. Run: pnpm hermes:sandbox:git:block $AGENT$shared_args"
+    check_git_block || die "The .git block in $SANDBOX is NOT fully working. Look into the lines above, then run: pnpm hermes:sandbox:git:block $AGENT$shared_args"
     echo "The .git block in $SANDBOX works, and SSH does not start without it."
     ;;
   git-unblock)
     require_machine
     wait_machine
-    remove_git_block || die "Could not remove the .git block completely. Run: orb restart $SANDBOX, then run this again."
+    remove_git_block || die "Could not remove the .git block completely. Run: pnpm hermes:sandbox:restart $AGENT$shared_args, then run this again."
     echo "Removed the .git block from $SANDBOX. The agent can change .git in mounted projects again."
     ;;
   *)

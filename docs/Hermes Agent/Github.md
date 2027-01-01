@@ -102,7 +102,7 @@ This deletes `/opt/data/github-app` and removes the git settings from the contai
 ## Security notes
 
 - **Main risk:** when Hermes runs commands locally, the agent can read the private key, which doesn't expire. Anyone who gets it can create tokens for the installed repos until you delete the key.
-- **Stronger option:** keep the key in a separate service that gives Hermes only the one-hour tokens.
+- **Stronger option:** keep the key in a separate service that gives Hermes only the one-hour tokens. For a sandboxed agent, see also [Agent Vault](Agent%20Vault.md), which we have evaluated but not set up.
 - **If the key leaks:** generate a new key in the app's settings, copy it in with `pnpm hermes:github:key`, then delete the old key there.
 - **To cut off access entirely:** suspend or uninstall the app from the account's **Installed GitHub Apps** page.
 - **Multiple agents:** use a separate app for each one, so you can revoke them independently.

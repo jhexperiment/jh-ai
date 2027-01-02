@@ -105,7 +105,7 @@ docker exec -it hermes hermes fallback clear
 - **When it switches:** after retries for rate limits and server errors, and immediately for failed logins or a missing model. A notice appears in the chat.
 - **When it switches back:** normally on your next message. After a rate limit, Hermes may stay on the fallback until the limit resets.
 - **Scheduled jobs:** jobs pinned to their own provider or model do not use the fallback list.
-- **Cost:** each switch resends the whole conversation without the prompt cache, so long chats cost more.
+- **Cost:** each switch resends the whole conversation without the prompt cache, so long chats cost more. See [Reduce Costs](Reduce%20Costs.md).
 
 The list is stored in the profile's `config.yaml`:
 

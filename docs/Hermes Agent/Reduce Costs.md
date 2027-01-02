@@ -118,6 +118,19 @@ These can affect the quality of the work.
 
 Except for the first and last rows, set them with `pnpm hermes:agent:cli hermes config set <setting> <value>`, then restart.
 
+## Choose the model for each thread
+
+Hermes does not pick a model from your first message. Choose it before you send the first message:
+
+- Set the model at the start of a thread with `/model`. Switching later resends the whole thread without the cache.
+- Set the default with the settings above. Cron jobs, subagents, and Kanban cards can each have their own model.
+
+Use Haiku for summaries, titles, approval checks, and narrow tasks with clear instructions, such as searching or collecting facts. Use Opus for planning, debugging, design, long multi-step tool use, and anything where a wrong step costs more than the tokens.
+
+This split is a judgment, not a measurement. Check Haiku's output on a real task before relying on it for work that matters.
+
+Automatic routing by message content is not in the Hermes documentation, so it is not set up. It would need a custom gateway hook or plugin, which is not built.
+
 ## Habits in Slack
 
 In a thread, type `!` instead of `/` before a command.

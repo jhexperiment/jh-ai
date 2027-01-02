@@ -137,7 +137,8 @@
     "infisical:proxy:logs": "sh scripts/infisical.sh proxy-logs",
     "infisical:proxy:logs:follow": "sh scripts/infisical.sh proxy-logs-follow",
     "infisical:backup": "sh scripts/infisical.sh backup",
-    "vm:create": "sh scripts/vm.sh create"
+    "vm:create": "sh scripts/vm.sh create",
+    "jhelp": "node scripts/help.mjs"
   },
   "keywords": [],
   "author": "",

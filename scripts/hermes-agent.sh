@@ -242,7 +242,7 @@ case "$cmd" in
     hermes_quiet status --full
     ;;
   doctor)
-    hermes_quiet doctor
+    hermes_in "$NAME" doctor
     ;;
   cli)
     hermes_in "$NAME" "$@"

@@ -18,6 +18,7 @@ Official references:
 - [3. Run first-time setup](#3-run-first-time-setup)
 - [4. Start the gateway](#4-start-the-gateway)
 - [Optional: Cursor provider](#optional-cursor-provider)
+- [Optional: Fallback model](#optional-fallback-model)
 - [Optional: local fetch and scrape MCPs](#optional-local-fetch-and-scrape-mcps)
 - [Optional: Firecrawl extract backend](#optional-firecrawl-extract-backend)
 - [5. Verify the install](#5-verify-the-install)
@@ -200,6 +201,10 @@ docker exec -it hermes hermes model
 `pnpm hermes:cursor:auth` stores the key as `CURSOR_API_KEY`. Then pick provider `cursor` in the model wizard.
 
 Cursor models such as `composer-2.5` and `auto` call tools through Cursor's native channel. Leave the Cursor plugin's native-tools switch on for this install by using a model name like `composer-2.5@native_tools=on`. Without that suffix, Composer often writes Cursor tool names such as `grep` into Slack instead of calling Hermes tools.
+
+## Optional: Fallback model
+
+To switch to another provider and model when the main one fails, start the gateway and follow [Fallback Models](Fallback%20Models.md).
 
 ## Optional: local fetch and scrape MCPs
 

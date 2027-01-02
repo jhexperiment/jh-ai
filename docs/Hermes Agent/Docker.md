@@ -205,16 +205,24 @@ Inside a chat, `/model` switches between providers that are already set up. The 
 To keep the current default and use the new provider only when the default fails, for example on a rate limit or an outage:
 
 ```sh
-pnpm hermes:agent:cli modulo fallback add
-pnpm hermes:agent:cli modulo fallback check
+pnpm hermes:agent:fallback:add modulo
+pnpm hermes:agent:fallback:check modulo
 pnpm hermes:agent:restart modulo
 ```
 
-`fallback add` opens the same picker as the model wizard. Run it again to add more fallbacks, which are tried in order. `fallback check` confirms that each one is usable.
+This runs:
+
+```sh
+docker exec -it hermes-modulo hermes fallback add
+docker exec -it hermes-modulo hermes fallback check
+docker compose -f docker/hermes/docker-compose.yml restart modulo
+```
+
+See [Fallback Models](Fallback%20Models.md) for other profiles, removing fallbacks, and when Hermes switches.
 
 ### Remove a provider
 
-If the provider is the current default or a fallback, choose another default or run `fallback remove` first. Then remove its credential by the number shown in `auth list`:
+If the provider is the current default or a fallback, choose another default or run `pnpm hermes:agent:fallback:remove modulo` first. Then remove its credential by the number shown in `auth list`:
 
 ```sh
 pnpm hermes:agent:cli modulo auth remove anthropic 1
@@ -375,6 +383,11 @@ Then start the container as in step 3. To use Cursor models, install `cursor-pro
 | `pnpm hermes:agent:cursor:plugin <name>` | Install `cursor-provider`, restart, and run `hermes doctor` |
 | `pnpm hermes:agent:cursor:auth <name>` | `hermes auth add cursor` |
 | `pnpm hermes:agent:model <name>` | `hermes model` |
+| `pnpm hermes:agent:fallback:add <name> [-p profile]` | Add a [fallback model](Fallback%20Models.md) |
+| `pnpm hermes:agent:fallback:list <name> [-p profile]` | Show the fallback list |
+| `pnpm hermes:agent:fallback:check <name> [-p profile] [--live]` | Check that each fallback is usable |
+| `pnpm hermes:agent:fallback:remove <name> [-p profile]` | Pick a fallback to remove |
+| `pnpm hermes:agent:fallback:clear <name> [-p profile]` | Remove all fallbacks, after asking |
 | `pnpm hermes:agent:skills <name> [-p profile]` | Choose which skills are on or off. See [Disable Skills](Disable%20Skills.md) |
 | `pnpm hermes:agent:docs:copy <name>` | Copy `hermes-docs-mcp` from the original install |
 | `pnpm hermes:agent:docs:remove <name>` | Remove the `hermes-docs` MCP entry |

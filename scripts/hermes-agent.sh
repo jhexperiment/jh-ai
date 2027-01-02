@@ -258,6 +258,39 @@ case "$cmd" in
   model)
     hermes_in "$NAME" model
     ;;
+  fallback-add | fallback-list | fallback-check | fallback-remove | fallback-clear)
+    action=${cmd#fallback-}
+    usage="Usage: pnpm hermes:agent:fallback:$action <name> [-p <profile>]"
+    [ "$action" != check ] || usage="$usage [--live]"
+    profile=
+    live=
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        -p | --profile)
+          case "${2:-}" in
+            "" | -*) die "$usage" ;;
+          esac
+          profile=$2
+          shift 2
+          ;;
+        --live)
+          [ "$action" = check ] || die "$usage"
+          live=--live
+          shift
+          ;;
+        *) die "$usage" ;;
+      esac
+    done
+    set -- fallback "$action"
+    [ -z "$live" ] || set -- "$@" "$live"
+    [ -z "$profile" ] || set -- -p "$profile" "$@"
+    hermes_in "$NAME" "$@"
+    case "$action" in
+      add | remove | clear)
+        echo "If you changed the fallback list, restart the agent: pnpm hermes:agent:restart $AGENT"
+        ;;
+    esac
+    ;;
   skills)
     usage="Usage: pnpm hermes:agent:skills <name> [-p <profile>]"
     case "$#:${1:-}" in

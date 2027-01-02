@@ -108,6 +108,8 @@ These tools cannot push, so push from your Mac. `hermes-engineer` will push its 
 
 ## Pull request workflow
 
+**A newer plan may replace this section.** It uses Agent Vault instead of the deploy key and the two Apps. See [Agent Access Charts](Agent%20Access%20Charts.md#3-a-hermes-code-change) before you set up either.
+
 **Status:** planned. The PR server, the new role texts and the clones do not exist yet, and nothing here has been tested. Until then, [Engineer](Engineer.md) describes how work is done and reviewed.
 
 ### The loop
@@ -134,7 +136,7 @@ These tools cannot push, so push from your Mac. `hermes-engineer` will push its 
 
 #### 1. Turn off Actions
 
-In the repository, go to **Settings → Actions → General** and choose **Disable actions**. We do not use them, and a workflow pushed to a branch would run with a token of its own.
+In the repository, go to **Settings → Actions → General** and choose **Disable actions**. We do not use them, and a workflow pushed to a branch would run with a token of its own. For a repository that needs them, see [Repositories that use GitHub Actions](Agent%20Vault.md#repositories-that-use-github-actions).
 
 #### 2. Protect `main`
 
@@ -143,9 +145,20 @@ Go to **Settings → Rules → Rulesets → New branch ruleset**:
 - **Enforcement status:** Active
 - **Target branches:** the default branch
 - **Rules:** Restrict updates, Restrict deletions, Block force pushes
-- **Bypass list:** only your own user, set to **Always allow**, so you can still push directly
+- **Bypass list:** only **Repository admin**, set to **Always allow**, so you can still push directly
 
-Do not add the **Repository admin** role. GitHub says [deploy keys with write access](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys) can act like an admin, so the role might let the engineer's key through.
+GitHub may not offer your own user in this list. In a repository on your personal account, you are the only admin, and collaborators are not admins, so the role covers only you. Do not add **Maintain**, **Write**, **Deploy keys** or any Copilot or GitHub agent.
+
+**Do not combine this with a deploy key that has write access.** GitHub says [these keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys) can act like an admin, so the role might let the key through. Agent Vault does not use one.
+
+Then limit agents to `hermes/*` branches, so they cannot change your other ones. Add a second branch ruleset:
+
+- **Enforcement status:** Active
+- **Target branches:** all branches, excluding `hermes/*`
+- **Rules:** Restrict creations, Restrict updates, Restrict deletions
+- **Bypass list:** the same as above
+
+You can still push to any branch, because you are on both bypass lists. Your own pushes therefore do not show whether the rules work. Neither ruleset has been tested yet. Test them with the agents' account: pushing to `main` or to a new branch outside `hermes/` must fail.
 
 #### 3. Create two GitHub Apps
 

@@ -4,6 +4,8 @@ Gives a Hermes agent git access to only the repositories you choose, using one-h
 
 For `hermes-engineer` and `hermes-reviewer` on `jh-ai`, use the setup in [Git Access](Git%20Access.md#github-setup) instead. It uses two Apps with fewer permissions.
 
+**For a sandboxed agent, use [Agent Vault](Agent%20Vault.md) instead.** This setup keeps the App's key in the Hermes container, where a sandbox cannot use it. Agent Vault uses a separate GitHub account rather than an App. Protect `main` first either way: see [What to do first](Agent%20Vault.md#what-to-do-first).
+
 ## 1. Register the app
 
 Go to **Settings → Developer settings → GitHub Apps → New GitHub App**. If an organization owns the repos, start from that organization's settings.
@@ -94,17 +96,17 @@ This deletes `/opt/data/github-app` and removes the git settings from the contai
 
 ## Command reference
 
-| Command | What it does |
-| --- | --- |
-| `pnpm hermes:github:key <service> <key.pem>` | Copy the private key into the container, replacing any existing one |
-| `pnpm hermes:github:connect <service> <app-id> <installation-id>` | Install the credential helper and set the bot's git identity |
-| `pnpm hermes:github:check <service>` | List the repos and permissions the agent has |
-| `pnpm hermes:github:disconnect <service>` | Remove the key, helper, and git settings |
+| Command                                                           | What it does                                                        |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `pnpm hermes:github:key <service> <key.pem>`                      | Copy the private key into the container, replacing any existing one |
+| `pnpm hermes:github:connect <service> <app-id> <installation-id>` | Install the credential helper and set the bot's git identity        |
+| `pnpm hermes:github:check <service>`                              | List the repos and permissions the agent has                        |
+| `pnpm hermes:github:disconnect <service>`                         | Remove the key, helper, and git settings                            |
 
 ## Security notes
 
 - **Main risk:** when Hermes runs commands locally, the agent can read the private key, which doesn't expire. Anyone who gets it can create tokens for the installed repos until you delete the key.
-- **Stronger option:** keep the key in a separate service that gives Hermes only the one-hour tokens. For a sandboxed agent, see also [Agent Vault](Agent%20Vault.md), which we have evaluated but not set up.
+- **Stronger option:** keep the key in a separate service that gives Hermes only the one-hour tokens. [Agent Vault](Agent%20Vault.md) does something similar for sandboxed agents, but cannot use a GitHub App yet.
 - **If the key leaks:** generate a new key in the app's settings, copy it in with `pnpm hermes:github:key`, then delete the old key there.
 - **To cut off access entirely:** suspend or uninstall the app from the account's **Installed GitHub Apps** page.
 - **Multiple agents:** use a separate app for each one, so you can revoke them independently.

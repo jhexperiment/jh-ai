@@ -1,0 +1,70 @@
+# Infisical and its Agent Vault proxy. See docs/Hermes Agent/Agent Vault.md.
+# Keys and tokens stay in ~/.config/agent-vault, because agents can read this repo.
+name: agent-vault
+
+services:
+  infisical:
+    image: infisical/infisical:v0.167.32
+    container_name: agent-vault-infisical
+    restart: unless-stopped
+    env_file: ${HOME}/.config/agent-vault/infisical.env
+    environment:
+      NODE_ENV: production
+    ports:
+      - "127.0.0.1:8085:8080"
+    networks: [front, data]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  db:
+    image: postgres:16-alpine
+    container_name: agent-vault-db
+    restart: unless-stopped
+    env_file: ${HOME}/.config/agent-vault/db.env
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U infisical -d infisical"]
+      interval: 5s
+      timeout: 10s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: agent-vault-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks: [data]
+
+  proxy:
+    image: infisical/cli:0.46.5
+    container_name: agent-vault-proxy
+    restart: unless-stopped
+    command: ["agent-vault", "proxy"]
+    env_file:
+      # Written by pnpm infisical:proxy:connect.
+      - path: ${HOME}/.config/agent-vault/proxy.env
+        required: false
+    # Sandboxes connect to this port, so it cannot be limited to 127.0.0.1.
+    ports:
+      - "17323:17323"
+    volumes:
+      - proxy_data:/etc/infisical/agent-vault
+    networks: [front]
+
+# The proxy is not on the network of the database and Redis.
+networks:
+  front:
+  data:
+    internal: true
+
+volumes:
+  pg_data:
+  redis_data:
+  proxy_data:

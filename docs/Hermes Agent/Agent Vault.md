@@ -41,19 +41,11 @@ This gives `hermes-sandbox` read-only access to `jh-ai`, to find out whether the
 | 1 to 4 | No changes |
 | 5 | Skip the agents' account and the classic token. From your own account, create a **fine-grained** token for `jh-ai` only, with **Contents: Read-only** and a short expiry. It cannot push. Name the bundle `hermes` and the service `github-hermes`, and add the three paths for `jh-ai` |
 | 6 | Use the `hermes` bundle and label, with a one-day expiry |
-| 7 | Set `AGENT=hermes`, `CONTAINER=hermes` and `SANDBOX=hermes-sandbox`. Keep the other lines |
-| Before 8 | Define `sb` from step 9 and run the two checks below |
+| 7 | No changes |
 | 8 | No changes |
-| 9 | Run the three checks in the table. Skip the test branch and the push to `main` |
+| 9 | Skip **Check pushing** |
 
-```sh
-sb 'curl -sS -o /dev/null -w "%{http_code}\n" https://api.github.com/repos/OWNER/jh-ai'
-sb 'git ls-remote https://github.com/OWNER/jh-ai.git'
-```
-
-Expect `200` and a list of branches. Do not lock the firewall until both work.
-
-**Do steps 7 and 8 when no cards are running.** They affect all three profiles in the sandbox. Step 7 starts limiting them to GitHub and the hosts from step 2, and step 8 restarts Hermes.
+**Do steps 7 and 8 when no cards are running.** They affect all three profiles in the sandbox. After step 7 they have no access until step 8 is done. Step 8 restarts Hermes and limits them to GitHub and the hosts from step 2. If the checks in step 9 fail and you need the agents back, [undo it](#undo-it).
 
 To allow pushing later, create the agents' account and its classic token (step 5), replace the token in Infisical, and delete the read-only one on GitHub. Then run the push tests in step 9.
 
@@ -63,7 +55,9 @@ Steps 1 to 4 are done once. Repeat the rest for each agent. Run all commands on 
 
 ## 1. Start Infisical
 
-Keep these files out of `~/Projects/jh-ai`, which agents can read and change.
+The containers are defined in [`docker/infisical/docker-compose.yml`](../../docker/infisical/docker-compose.yml). Their keys and tokens go in `~/.config/agent-vault`, outside the repository, because agents can read it.
+
+**Agents that can write to `jh-ai` can also change that file and `scripts/infisical.sh`**, which run on your Mac and can reach the keys. Before you run an `infisical:*` command, check `git status` and `git diff docker/infisical scripts/infisical.sh package.json`.
 
 First keep Docker ports off your local network, because agents send their session token to the proxy unencrypted:
 
@@ -76,18 +70,24 @@ orb config set docker.expose_ports_to_lan false
 Create the keys and passwords. This stops instead of replacing files that already exist:
 
 ```sh
-mkdir -p ~/.config/agent-vault && chmod 700 ~/.config/agent-vault
-(
-  set -euC
-  umask 077
-  cd ~/.config/agent-vault
-  DB_PASSWORD=$(openssl rand -hex 32)
-  cat > db.env <<EOF
+pnpm infisical:setup
+```
+
+This runs:
+
+```sh
+umask 077
+mkdir -p ~/.config/agent-vault
+chmod 700 ~/.config/agent-vault
+DB_PASSWORD=$(openssl rand -hex 32)
+
+cat > ~/.config/agent-vault/db.env <<EOF
 POSTGRES_USER=infisical
 POSTGRES_DB=infisical
 POSTGRES_PASSWORD=$DB_PASSWORD
 EOF
-  cat > infisical.env <<EOF
+
+cat > ~/.config/agent-vault/infisical.env <<EOF
 ENCRYPTION_KEY=$(openssl rand -base64 32)
 AUTH_SECRET=$(openssl rand -base64 32)
 INSTANCE_SETUP_TOKEN=$(openssl rand -hex 16)
@@ -96,100 +96,49 @@ REDIS_URL=redis://redis:6379
 SITE_URL=http://localhost:8085
 TELEMETRY_ENABLED=false
 EOF
-)
 ```
+
+Use the script rather than pasting this. It first checks that Docker is running, and stops if either file or an Infisical database already exists.
 
 **Save `ENCRYPTION_KEY` in your password manager now.** Without it, the database and its backups are useless. This copies it:
 
 ```sh
-sed -n 's/^ENCRYPTION_KEY=//p' ~/.config/agent-vault/infisical.env | pbcopy
+pnpm infisical:key:copy
 ```
 
-Create the Compose file and start everything except the proxy:
+This runs:
 
 ```sh
-cat > ~/.config/agent-vault/docker-compose.yml <<'EOF'
-name: agent-vault
-services:
-  infisical:
-    image: infisical/infisical:v0.167.32
-    container_name: agent-vault-infisical
-    restart: unless-stopped
-    env_file: infisical.env
-    environment:
-      NODE_ENV: production
-    ports:
-      - "127.0.0.1:8085:8080"
-    networks: [front, data]
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_started
-
-  db:
-    image: postgres:16-alpine
-    container_name: agent-vault-db
-    restart: unless-stopped
-    env_file: db.env
-    volumes:
-      - pg_data:/var/lib/postgresql/data
-    networks: [data]
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U infisical -d infisical"]
-      interval: 5s
-      timeout: 10s
-      retries: 10
-
-  redis:
-    image: redis:7-alpine
-    container_name: agent-vault-redis
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis_data:/data
-    networks: [data]
-
-  proxy:
-    image: infisical/cli:0.46.5
-    container_name: agent-vault-proxy
-    restart: unless-stopped
-    command: ["agent-vault", "proxy"]
-    env_file:
-      - path: proxy.env
-        required: false
-    ports:
-      - "17323:17323"
-    volumes:
-      - proxy_data:/etc/infisical/agent-vault
-    networks: [front]
-
-# The proxy is not on the network of the database and Redis.
-networks:
-  front:
-  data:
-    internal: true
-
-volumes:
-  pg_data:
-  redis_data:
-  proxy_data:
-EOF
-docker compose -f ~/.config/agent-vault/docker-compose.yml up -d infisical
+sed -n 's/^ENCRYPTION_KEY=//p' ~/.config/agent-vault/infisical.env | tr -d '\n' | pbcopy
 ```
 
-The first start takes a while, because it sets up the database. Wait until this prints a status:
+Start everything except the proxy, which needs a token first:
 
 ```sh
-curl -s http://localhost:8085/api/status
+pnpm infisical:start
 ```
+
+This runs:
+
+```sh
+docker compose -f docker/infisical/docker-compose.yml up -d infisical
+curl -fsS -m 5 http://localhost:8085/api/status
+```
+
+The first line also starts the database and Redis. The script repeats the second every two seconds until Infisical answers, and gives up after 90 failed tries. The first start takes a while, because it sets up the database.
 
 ## 2. Create the project and proxy in Infisical
 
 1. Open <http://localhost:8085> and create the admin account. It exists only on your Mac. When asked for the setup token, paste it after running this:
 
    ```sh
-   sed -n 's/^INSTANCE_SETUP_TOKEN=//p' ~/.config/agent-vault/infisical.env | pbcopy
+   pnpm infisical:setup-token:copy
+   ```
+
+   This runs:
+
+   ```sh
+   sed -n 's/^INSTANCE_SETUP_TOKEN=//p' ~/.config/agent-vault/infisical.env | tr -d '\n' | pbcopy
    ```
 
 2. On the organization overview, select **Agent Vault → New Project**. Name it `hermes`.
@@ -200,23 +149,48 @@ curl -s http://localhost:8085/api/status
 
 ## 3. Start the proxy
 
-Save the proxy token, together with the address of Infisical inside Docker:
+This asks for the proxy token, saves it in `~/.config/agent-vault/proxy.env`, and starts the proxy:
 
 ```sh
-printf 'Proxy token: '; read -rs AV_TOKEN; echo
-(umask 077; printf 'INFISICAL_DOMAIN=%s\nINFISICAL_AGENT_VAULT_PROXY_TOKEN=%s\n' http://infisical:8080 "$AV_TOKEN" > ~/.config/agent-vault/proxy.env)
-unset AV_TOKEN
-docker compose -f ~/.config/agent-vault/docker-compose.yml up -d
-docker logs agent-vault-proxy
+pnpm infisical:proxy:connect
+```
+
+After you paste the token, this runs:
+
+```sh
+(umask 077; printf 'INFISICAL_DOMAIN=%s\nINFISICAL_AGENT_VAULT_PROXY_TOKEN=%s\n' http://infisical:8080 "$TOKEN" > ~/.config/agent-vault/proxy.env)
+docker compose -f docker/infisical/docker-compose.yml up -d infisical
+curl -fsS -m 5 http://localhost:8085/api/status
+docker compose -f docker/infisical/docker-compose.yml up -d --no-deps --force-recreate proxy
+```
+
+`$TOKEN` is the token you pasted, which is not shown. The `curl` line repeats until Infisical answers, as in step 1.
+
+Then check the log:
+
+```sh
+pnpm infisical:proxy:logs
+```
+
+This runs:
+
+```sh
+docker logs --tail 50 agent-vault-proxy
 ```
 
 ## 4. Check the proxy
 
 - In Infisical, **Proxies** shows `mac` as **Healthy**.
-- `curl -s http://localhost:17323/_agent-vault/ca` prints a certificate on your Mac.
+- This saves the proxy's certificate as `~/Downloads/ca.pem`, which step 7 needs, and shows it. The proxy returns JSON, so `python3` takes the certificate out of it. The first line should be exactly `-----BEGIN CERTIFICATE-----`:
+
+  ```sh
+  curl -fsS http://localhost:17323/_agent-vault/ca | python3 -c 'import json, sys; print(json.load(sys.stdin)["certificate"].strip())' > ~/Downloads/ca.pem
+  cat ~/Downloads/ca.pem
+  ```
+
 - From another device on your network, `http://YOUR_MAC_IP:17323/_agent-vault/ca` does not load. **Stop here if it does.**
 
-On the **Proxies** page, select the download icon next to the certificate fingerprint. You need this file in step 7.
+You can also download the certificate in Infisical, with the download icon next to its fingerprint on the **Proxies** page.
 
 ## 5. Add GitHub
 
@@ -232,66 +206,101 @@ A collaborator can push branches and open pull requests. It can also merge, exce
 
 ### Create its token
 
-As the new account, go to **Settings → Developer settings → Personal access tokens → Tokens (classic)**. Set an expiry date and select only the `repo` scope, not `workflow`.
+**For the first, read-only Hermes setup, skip this.** Use the fine-grained token from [Start with Hermes](#start-with-hermes).
+
+As the new account, go to **Settings → Developer settings → Personal access tokens → Tokens (classic)**. Set an expiry date and select only the `repo` scope, not `workflow`. Ticking `repo` also ticks the boxes under it, such as `repo:status` and `public_repo`. Leave them all on, because private repositories need the full `repo` scope.
 
 It has to be a classic token, because [fine-grained tokens do not work for collaborators](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens). It covers **every repository the account can reach**, so the paths below are what keep each agent to its own.
 
 ### Add the token to Infisical
 
-1. In Infisical, go to **Access Bundles** and create a bundle named `modulo`.
-2. In the bundle, select **Add Service → Create New Service → GitHub**. Name it `github-modulo`.
+1. In Infisical, go to **Access Bundles** and create a bundle named after the team: `hermes` for the Hermes team, or `modulo` for modulo.
+2. In the bundle, select **Add Service → Create New Service → GitHub**. Name it `github-hermes` or `github-modulo`.
 3. On the **Details** step, check the hosts: `api.github.com, github.com, uploads.github.com, raw.githubusercontent.com`
-4. In **Paths**, allow only this agent's repositories. Add these three for each one:
-   - `/OWNER/REPO`
-   - `/OWNER/REPO.git`
-   - `/repos/OWNER/REPO`
+4. In **Paths**, allow only this agent's repositories. Add these three for each one. Replace `<OWNER>` and `<REPO>` with the repository's actual owner and name, without the angle brackets:
+   - `/<OWNER>/<REPO>`
+   - `/<OWNER>/<REPO>.git`
+   - `/repos/<OWNER>/<REPO>`
+
+   For example, for `jhexperiment/jh-ai`:
+   - `/jhexperiment/jh-ai`
+   - `/jhexperiment/jh-ai.git`
+   - `/repos/jhexperiment/jh-ai`
+
+   For more repositories, add the same three paths for each one to this service. Do not create a second GitHub service, because a bundle cannot hold two services for the same hosts. The token also needs access to each repository. Protect each one first, as in [What to do first](#what-to-do-first).
 5. On the **Credential** step, choose Basic with username `x-access-token`, and paste the token as the password. Git does not accept a Bearer token.
 
 With these paths, commands that use GitHub's GraphQL API, such as `gh pr create`, are refused. The agent opens pull requests through the REST API instead:
 
 ```sh
-curl -sS https://api.github.com/repos/OWNER/REPO/pulls \
+curl -sS "https://api.github.com/repos/<OWNER>/<REPO>/pulls" \
   -d '{"title":"TITLE","head":"BRANCH","base":"main"}'
 ```
 
 ## 6. Create a session
 
-In the project, go to **Home → Connect an agent** (if shown) **→ Infisical CLI → Get the command**. Pick the `modulo` bundle, label it `modulo`, and set an expiry: one day for the first test, about 30 days later on.
+1. In the project, go to **Home → Connect an agent** (if shown) **→ Infisical CLI → Get the command**.
+2. In **Access bundle**, pick the team's bundle: `hermes` or `modulo`.
+3. Leave **Services** and **Skills** empty. The bundle already includes its GitHub service. Services picked here are added on top of the bundle, and skills are installed only by `infisical agent-vault run`, which we do not use.
+4. Use the bundle's name as the **Label**.
+5. Set **Expires**: one day for the first test, about 30 days later on. Then select **Create session**.
 
 Copy only the value after `--session-token`. It is shown once. You do not need to run the command.
 
 ## 7. Prepare the sandbox
 
-Set these in your terminal. Steps 7 to 9 use them:
+The commands in steps 7 to 9 are for the Hermes team. For modulo, use `modulo` instead of `hermes`, and its own repository. Its sandbox is `hermes-sandbox-modulo`.
+
+Check that the sandbox can find the proxy:
 
 ```sh
-AGENT=modulo
-CONTAINER=hermes-modulo
-SANDBOX=hermes-sandbox-modulo
-CA_FILE=~/Downloads/ca.pem   # the certificate from step 4
-PROXY_IP=$(orb -m "$SANDBOX" -u root getent ahostsv4 docker.orb.internal | awk 'NR==1 {print $1}')
-echo "$PROXY_IP"
+pnpm hermes:sandbox:vault:ip hermes
 ```
 
-It should print an address such as `192.168.139.2`. Do not continue if it is empty.
+It should print an address such as `192.168.139.2`. Do not continue if it shows an error. This runs:
+
+```sh
+orb -m hermes-sandbox -u root getent ahostsv4 docker.orb.internal | awk 'NR==1 {print $1}'
+```
+
+If the firewall is already locked and the name cannot be looked up, the script uses the address in the firewall rules.
 
 Install what the agent needs now, because `apt` stops working after step 8:
 
 ```sh
-orb -m "$SANDBOX" -u root sh -c 'apt-get update && apt-get install -y git curl'
+pnpm hermes:sandbox:vault:packages hermes
 ```
 
-Copy the certificate in:
+This runs:
 
 ```sh
-orb -m "$SANDBOX" -u root sh -c 'mkdir -p /etc/agent-vault && cat > /etc/agent-vault/ca.pem && chmod 644 /etc/agent-vault/ca.pem' < "$CA_FILE"
+orb -m hermes-sandbox -u root sh -c 'apt-get update && apt-get install -y git curl'
 ```
 
-Save the session token and proxy settings in `/etc/environment`, which SSH loads for every Hermes connection. Paste the token when asked:
+Copy in the certificate from step 4. The script looks for `~/Downloads/ca.pem`. If yours is somewhere else, add `--ca <file>`:
 
 ```sh
+pnpm hermes:sandbox:vault:cert hermes
+```
+
+This runs:
+
+```sh
+orb -m hermes-sandbox -u root sh -c 'mkdir -p /etc/agent-vault && cat > /etc/agent-vault/ca.pem && chmod 644 /etc/agent-vault/ca.pem' < ~/Downloads/ca.pem
+```
+
+Save the session token and proxy settings in `/etc/environment`, which SSH loads for every Hermes connection. Paste the token when asked. It is not shown:
+
+```sh
+pnpm hermes:sandbox:vault:token hermes
+```
+
+This does the same as:
+
+```sh
+PROXY_IP=$(orb -m hermes-sandbox -u root getent ahostsv4 docker.orb.internal | awk 'NR==1 {print $1}')
 printf 'Session token: '; read -rs AV_TOKEN; echo
-printf %s "$AV_TOKEN" | orb -m "$SANDBOX" -u root sh -c '
+printf %s "$AV_TOKEN" | orb -m hermes-sandbox -u root sh -c '
   set -eu
   token=$(cat)
   [ -n "$token" ] || { echo "No token given" >&2; exit 1; }
@@ -314,10 +323,19 @@ The agent can read this session token. It works only through the proxy, until it
 
 ## 8. Lock the firewall
 
-The normal [sandbox firewall](Installation.md#sandbox-firewall) allows the internet and blocks private addresses. This replaces its rules, so the sandbox can open connections only to the proxy. Otherwise the agent could skip it.
+The normal [sandbox firewall](Installation.md#sandbox-firewall) allows the internet and blocks private addresses, including the proxy. This replaces its rules, so the sandbox can open connections only to the proxy. Otherwise the agent could skip it.
+
+**Do this right after step 7.** Until then, the sandbox uses the proxy settings but cannot reach the proxy. It restarts the sandbox and the agent, which stops the agent's running work:
 
 ```sh
-orb -m "$SANDBOX" -u root sh -c 'cat > /etc/hermes-sandbox.nft.new && nft -c -f /etc/hermes-sandbox.nft.new && mv /etc/hermes-sandbox.nft.new /etc/hermes-sandbox.nft' <<EOF
+pnpm hermes:sandbox:vault:lock hermes
+```
+
+This runs:
+
+```sh
+PROXY_IP=$(orb -m hermes-sandbox -u root getent ahostsv4 docker.orb.internal | awk 'NR==1 {print $1}')
+orb -m hermes-sandbox -u root sh -c 'cat > /etc/hermes-sandbox.nft.new && nft -c -f /etc/hermes-sandbox.nft.new && mv /etc/hermes-sandbox.nft.new /etc/hermes-sandbox.nft' <<EOF
 table inet hermes_sandbox
 delete table inet hermes_sandbox
 table inet hermes_sandbox {
@@ -332,55 +350,150 @@ table inet hermes_sandbox {
   }
 }
 EOF
-pnpm hermes:sandbox:restart "$AGENT"
-pnpm hermes:agent:restart "$AGENT"
+orb restart hermes-sandbox
+docker compose -f docker/hermes/docker-compose.yml restart hermes
 ```
 
-The restarts stop the agent's running work. They load the rules and make Hermes pick up the new settings.
+The script first checks that step 7 is done. It also checks the [`.git` block](Installation.md#block-git-in-mounted-projects), if the sandbox has one, and that the new rules loaded.
 
 **Do not run `pnpm hermes:sandbox:firewall` on this sandbox** unless you want to undo this. It restores direct internet access without a warning.
 
 ## 9. Test it
 
-This runs commands the way Hermes does:
+### Check access
+
+Give the agent and one of its private repositories:
 
 ```sh
-sb() { docker exec -u hermes "$CONTAINER" ssh -i /opt/data/sandbox_key "agent@$SANDBOX.orb.local" "$@"; }
+pnpm hermes:sandbox:vault:test hermes jhexperiment/jh-ai
 ```
 
-| Run | Expect |
+This connects to the sandbox the way Hermes does, and runs these commands there:
+
+| Runs | Expects |
 | --- | --- |
-| `sb 'curl -sS -o /dev/null -w "%{http_code}\n" https://api.github.com/repos/OWNER/REPO'` | `200` for your private test repository |
-| `sb 'curl -sS -D - -o /dev/null https://example.com'` | `403` with `X-Agent-Vault-Decision: blocked` |
-| `sb 'curl -sS -m 5 --noproxy "*" https://github.com'` | An error, because direct access is blocked |
+| `curl -sS -m 20 -o /dev/null -w '%{http_code}' https://api.github.com/repos/jhexperiment/jh-ai` | `200` |
+| `git ls-remote https://github.com/jhexperiment/jh-ai.git HEAD` | No error |
+| `curl -sS -m 20 -D - -o /dev/null https://example.com` | `X-Agent-Vault-Decision: blocked` |
+| `timeout 5 bash -c "</dev/tcp/1.1.1.1/443"` | An error, because direct access is blocked |
 
-Then clone and push a test branch:
+Each line shows `OK` or `FAILED`. If one fails, see [If something fails](#if-something-fails).
+
+### Check pushing
+
+**Skip this while the token is read-only.** It asks before it pushes anything:
 
 ```sh
-sb 'set -e
-  git config --global user.name "Hermes modulo"
-  git config --global user.email "hermes@localhost"
-  git clone https://github.com/OWNER/REPO.git ~/REPO
-  cd ~/REPO
-  git switch -c hermes/agent-vault-test
-  git commit --allow-empty -m "Test Agent Vault"
-  git push -u origin hermes/agent-vault-test'
+pnpm hermes:sandbox:vault:test:push hermes jhexperiment/jh-ai
 ```
 
-Finally:
+This clones the repository into a temporary folder in the sandbox, makes an empty commit, and runs:
 
-1. Try `git push origin HEAD:main` and `git push origin HEAD:refs/heads/not-allowed` from that clone. The rulesets should reject both.
-2. In a new Slack thread, ask the agent to run `git ls-remote https://github.com/OWNER/REPO.git`.
-3. Run `docker logs agent-vault-proxy`. The requests should show as `brokered`. Session logs inside Infisical need an Enterprise license when you host it yourself.
-4. Revoke the session, wait about a minute, and push again. It should fail. Then create a longer session and [replace the token](#replace-the-session-token).
+```sh
+git push origin HEAD:refs/heads/hermes/agent-vault-test-ID   # must work
+git push origin HEAD:refs/heads/agent-vault-test-ID          # the ruleset must refuse it
+git push origin HEAD:refs/heads/main                         # the ruleset must refuse it
+git push origin :refs/heads/hermes/agent-vault-test-ID       # deletes the test branch
+```
+
+`ID` is a number from the current time. The script tries `main` only if the second push is refused by a ruleset. If GitHub accepts the second push, the script deletes that branch. If only the `main` ruleset fails, the empty commit ends up on `main`.
+
+### Finish
+
+1. In a new Slack thread, ask the agent to run `git ls-remote https://github.com/jhexperiment/jh-ai.git`.
+2. Run `pnpm infisical:proxy:logs`. The requests should show as `brokered`. Session logs inside Infisical need an Enterprise license when you host it yourself.
+3. Revoke the session, wait about a minute, and run `vault:test` again. Both GitHub checks should fail. Then create a longer session and [replace the token](#replace-the-session-token).
 
 Agents should work in a clone under `/home/agent` and use `https://` remotes. Mounted projects may have their `.git` [blocked](Installation.md#block-git-in-mounted-projects), and SSH remotes no longer work.
 
 ## Everyday tasks
 
+### Infisical commands
+
+The containers start again with OrbStack, unless you stopped them. The commands are in [`scripts/infisical.sh`](../../scripts/infisical.sh).
+
+#### Start
+
+Starts Infisical and the proxy. It also applies changes to the Compose file:
+
+```sh
+pnpm infisical:start
+```
+
+Once the proxy is connected, this runs:
+
+```sh
+docker compose -f docker/infisical/docker-compose.yml up -d
+curl -fsS -m 5 http://localhost:8085/api/status
+```
+
+Before that, it leaves the proxy out, as in [step 1](#1-start-infisical). After a [move to the cloud](#move-to-the-cloud-later), it runs only `docker compose -f docker/infisical/docker-compose.yml up -d proxy`.
+
+#### Stop or restart
+
+Both keep the data. While the containers are stopped, locked sandboxes have no access:
+
+```sh
+pnpm infisical:stop
+pnpm infisical:restart
+```
+
+This runs:
+
+```sh
+docker compose -f docker/infisical/docker-compose.yml stop
+docker compose -f docker/infisical/docker-compose.yml restart
+```
+
+#### Check and open
+
+List the containers, check that Infisical answers, and open it in the browser:
+
+```sh
+pnpm infisical:ps
+pnpm infisical:status
+pnpm infisical:open
+```
+
+This runs:
+
+```sh
+docker compose -f docker/infisical/docker-compose.yml ps -a
+curl -fsS -m 5 http://localhost:8085/api/status
+open http://localhost:8085
+```
+
+#### Logs
+
+Show the last 50 lines. The `:follow` commands keep watching until you press Ctrl+C:
+
+```sh
+pnpm infisical:logs
+pnpm infisical:logs:follow
+pnpm infisical:proxy:logs
+pnpm infisical:proxy:logs:follow
+```
+
+This runs:
+
+```sh
+docker logs --tail 50 agent-vault-infisical
+docker logs --tail 50 -f agent-vault-infisical
+docker logs --tail 50 agent-vault-proxy
+docker logs --tail 50 -f agent-vault-proxy
+```
+
 ### Replace the session token
 
-Do this before the session expires, or the agent loses access. Create a session (step 6), set the variables and run the last block of step 7, then run both restarts from step 8.
+Do this before the session expires, or the agent loses access. Create a session (step 6), then save its token and restart. For the Hermes team, use `hermes` instead of `modulo`:
+
+```sh
+pnpm hermes:sandbox:vault:token modulo
+pnpm hermes:sandbox:restart modulo
+pnpm hermes:agent:restart modulo
+```
+
+See steps [7](#7-prepare-the-sandbox) and [8](#8-lock-the-firewall) for what these run.
 
 ### Add another API
 
@@ -392,31 +505,47 @@ Invite the GitHub account to the agent's repositories, then repeat steps 5 to 9 
 
 ### Install packages with apt
 
-Run `pnpm hermes:sandbox:firewall "$AGENT"`, install them, then repeat step 8. The agent has direct internet access in between.
+Open the firewall, install them, then lock it again. The sandbox can reach the internet directly in between. Replace `PACKAGE`:
+
+```sh
+pnpm hermes:sandbox:firewall hermes
+orb -m hermes-sandbox -u root sh -c 'apt-get update && apt-get install -y PACKAGE'
+pnpm hermes:sandbox:vault:lock hermes
+```
 
 ### Back up Infisical
 
 Keep `ENCRYPTION_KEY` apart from the backups, such as in your password manager. Anyone with both can read your credentials.
 
 ```sh
-mkdir -p ~/agent-vault-backup && chmod 700 ~/agent-vault-backup
-(umask 077; docker exec agent-vault-db pg_dump -U infisical -Fc infisical > ~/agent-vault-backup/infisical-$(date +%F).dump)
+pnpm infisical:backup
 ```
+
+This runs:
+
+```sh
+umask 077
+mkdir -p ~/agent-vault-backup
+chmod 700 ~/agent-vault-backup
+docker exec agent-vault-db pg_dump -U infisical -Fc infisical > ~/agent-vault-backup/infisical-$(date +%Y-%m-%d-%H%M%S).dump
+```
+
+If the backup fails, the script removes the unfinished file.
 
 To restore one, use the same Infisical version and the original `ENCRYPTION_KEY`. **This replaces the current database:**
 
 ```sh
-COMPOSE=~/.config/agent-vault/docker-compose.yml
+COMPOSE=docker/infisical/docker-compose.yml
 docker compose -f "$COMPOSE" stop infisical proxy
 docker exec agent-vault-db dropdb -U infisical --force infisical
 docker exec agent-vault-db createdb -U infisical infisical
 docker exec -i agent-vault-db pg_restore -U infisical -d infisical --exit-on-error < ~/agent-vault-backup/infisical-DATE.dump
-docker compose -f "$COMPOSE" up -d
+pnpm infisical:start
 ```
 
 ### Update Infisical or the proxy
 
-Back up first. A new Infisical version changes the database, so going back means restoring the backup. Read the [upgrade guide](https://infisical.com/docs/self-hosting/guides/upgrading-infisical), change the image version in `~/.config/agent-vault/docker-compose.yml`, then run its `up -d` command again.
+Back up first. A new Infisical version changes the database, so going back means restoring the backup. Read the [upgrade guide](https://infisical.com/docs/self-hosting/guides/upgrading-infisical), change the image version in `docker/infisical/docker-compose.yml`, then run `pnpm infisical:start`.
 
 ## Repositories that use GitHub Actions
 
@@ -451,15 +580,27 @@ The sandboxes only know the proxy, which stays on the Mac, so their firewall rul
 
 1. Sign up at [Infisical Cloud](https://app.infisical.com/signup) and repeat step 2 there, without the setup token.
 2. For each agent, repeat step 5 with a new GitHub token, then step 6.
-3. Repeat step 3 with the new proxy token, and `https://app.infisical.com` instead of `http://infisical:8080`. For EU Cloud, use `https://eu.infisical.com`. Agents lose access until the next step is done.
-4. Download the new proxy certificate (step 4). For each agent, repeat step 7 without the `apt-get` command, run both restarts from step 8, then test with step 9.
+3. Connect the proxy to the cloud and paste the new proxy token. For EU Cloud, use `https://eu.infisical.com`. Agents lose access until the next step is done.
+
+   ```sh
+   pnpm infisical:proxy:connect https://app.infisical.com
+   ```
+
+   After you paste the token, this runs:
+
+   ```sh
+   (umask 077; printf 'INFISICAL_DOMAIN=%s\nINFISICAL_AGENT_VAULT_PROXY_TOKEN=%s\n' https://app.infisical.com "$TOKEN" > ~/.config/agent-vault/proxy.env)
+   docker compose -f docker/infisical/docker-compose.yml up -d --no-deps --force-recreate proxy
+   ```
+
+4. Save the new proxy certificate (step 4). For each agent, repeat step 7 without `vault:packages`, run step 8, then test with step 9.
 5. Delete the old GitHub tokens and stop the local Infisical. Keep its data until you are sure:
 
    ```sh
-   docker compose -f ~/.config/agent-vault/docker-compose.yml stop infisical db redis
+   docker compose -f docker/infisical/docker-compose.yml stop infisical db redis
    ```
 
-   From then on, use `up -d proxy` instead of `up -d`, which would start it again.
+   From then on, `pnpm infisical:start` starts only the proxy. Do not use `pnpm infisical:restart`, which would start the rest again.
 
 What changes in the cloud:
 
@@ -473,28 +614,36 @@ To run Infisical on your own cloud server instead, you can move the database bac
 
 | Problem | Likely cause |
 | --- | --- |
-| `407` | The session token is missing or the proxy settings were not loaded. Repeat the end of step 7 and restart. |
+| `407` | The session token is missing or the proxy settings were not loaded. [Replace the session token](#replace-the-session-token). |
 | `403` with `X-Agent-Vault-Decision: blocked` | No service or exception covers that host, the session ended, or, in the cloud only, the free requests ran out. The response body gives the reason. |
 | `401` or `403` marked `brokered` | The GitHub token is wrong or expired, or the account was not invited to that repository. |
 | `403` with `policy_blocked` | The service's paths do not include that repository or API. |
-| Infisical does not load | Check `docker logs agent-vault-infisical`. It needs the database and Redis. |
+| Infisical does not load | Check `pnpm infisical:logs`. It needs the database and Redis. |
 | `502` for everything | The proxy may have lost contact with Infisical for more than about five minutes. Check that Infisical is running. |
 | Certificate error | The wrong certificate is in the sandbox. Rotating the proxy token also creates a new one. |
-| Connection to the proxy refused or timed out | The proxy is stopped, or `docker.orb.internal` has a new address. Check `docker logs agent-vault-proxy`, then repeat steps 7 and 8. |
-| The sandbox does not accept SSH | Undo step 8 with `pnpm hermes:sandbox:firewall "$AGENT"`. |
+| Connection to the proxy refused or timed out | The proxy is stopped, or `docker.orb.internal` has a new address. Check `pnpm infisical:proxy:logs`. If the address changed, run `pnpm hermes:sandbox:firewall hermes` so the sandbox can look it up, then repeat steps 7 and 8. |
+| The sandbox does not accept SSH | Undo step 8 with `pnpm hermes:sandbox:firewall hermes`. |
 
 ## Undo it
 
+For modulo, use `modulo` and `hermes-sandbox-modulo` instead:
+
 ```sh
-orb -m "$SANDBOX" -u root sh -c 'sed -i "/^# agent-vault start/,/^# agent-vault end/d" /etc/environment; rm -rf /etc/agent-vault'
-pnpm hermes:sandbox:firewall "$AGENT"
-pnpm hermes:agent:restart "$AGENT"
+orb -m hermes-sandbox -u root sh -c 'sed -i "/^# agent-vault start/,/^# agent-vault end/d" /etc/environment; rm -rf /etc/agent-vault'
+pnpm hermes:sandbox:firewall hermes
+pnpm hermes:agent:restart hermes
+```
+
+The firewall script puts the normal rules back and restarts the sandbox. See [Sandbox firewall](Installation.md#sandbox-firewall). The last command runs:
+
+```sh
+docker compose -f docker/hermes/docker-compose.yml restart hermes
 ```
 
 Revoke the session in Infisical and delete the GitHub token. Once no agent uses the proxy, remove everything. **This deletes Infisical's database and its `ENCRYPTION_KEY` file**, so back up first if you might need them:
 
 ```sh
-docker compose -f ~/.config/agent-vault/docker-compose.yml down -v
+docker compose -f docker/infisical/docker-compose.yml down -v
 rm -r ~/.config/agent-vault
 ```
 
@@ -507,7 +656,7 @@ If other devices need your Docker ports again, set `docker.expose_ports_to_lan` 
 - **The proxy sees everything.** It can read all HTTPS traffic from the sandbox.
 - **The Mac holds the secrets.** Anyone with access to your Mac account or its Docker can read the encryption key and the database.
 - **No proxy, no access.** If the proxy or the Mac stops, the sandbox cannot reach anything. If only Infisical stops, access ends after about five minutes.
-- **Fewer logs.** Self-hosted Infisical includes Agent Vault without a [license](https://infisical.com/docs/self-hosting/ee), but not audit logs or session logs. Use `docker logs agent-vault-proxy`.
+- **Fewer logs.** Self-hosted Infisical includes Agent Vault without a [license](https://infisical.com/docs/self-hosting/ee), but not audit logs or session logs. Use `pnpm infisical:proxy:logs`.
 
 ## Why not the gateway
 
@@ -525,4 +674,4 @@ On 2027-01-01:
 
 - **Tested in `hermes-sandbox`:** the firewall rules, in a separate network namespace with stand-in servers. Only the proxy port stayed open, and incoming connections still worked. The `/etc/environment` edit was run on a copy.
 - **Read only:** GitHub's docs on Actions, Infisical's docs, including self-hosting, CLI 0.46.5, the change that made its [GitHub template work with Git](https://github.com/Infisical/infisical/pull/8792), and OrbStack's networking docs.
-- **Not tested:** the GitHub Actions steps, the local Infisical setup and its Compose file, the running proxy, backup and restore, the move to the cloud, a real push, or the Mac commands. The least certain part is whether a sandbox reaches the proxy through `docker.orb.internal`. OrbStack documents this for Linux machines, and step 9 shows whether it works here.
+- **Not tested:** the GitHub Actions steps, the local Infisical setup, its Compose file, the `pnpm infisical:*` and `pnpm hermes:sandbox:vault:*` commands, the running proxy, backup and restore, the move to the cloud, a real push, or the Mac commands. The least certain part is whether a sandbox reaches the proxy through `docker.orb.internal`. OrbStack documents this for Linux machines, and step 9 shows whether it works here.

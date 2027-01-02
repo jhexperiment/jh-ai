@@ -20,7 +20,7 @@ die() {
 }
 
 usage() {
-  die "Usage: scripts/hermes-sandbox.sh <command> <agent> [-p profile] [--shared] [--no-mount] [--force]"
+  die "Usage: scripts/hermes-sandbox.sh <command> <agent> [-p profile] [--shared] [--no-mount] [--force] [--ca file]"
 }
 
 cmd="${1:-}"
@@ -34,6 +34,8 @@ PROFILE=""
 SHARED=0
 NO_MOUNT=0
 FORCE=0
+CA_FILE="$HOME/Downloads/ca.pem"
+REPO=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --) shift ;;
@@ -45,10 +47,27 @@ while [ $# -gt 0 ]; do
     --shared) SHARED=1; shift ;;
     --no-mount) NO_MOUNT=1; shift ;;
     --force) FORCE=1; shift ;;
+    --ca)
+      [ $# -ge 2 ] || die "--ca needs a file."
+      # pnpm runs scripts from the repo root, so resolve against the caller's directory.
+      case "$2" in
+        /*) CA_FILE=$2 ;;
+        *) CA_FILE="${INIT_CWD:-$PWD}/$2" ;;
+      esac
+      shift 2
+      ;;
     -*) die "Unknown option: $1" ;;
     *)
-      [ -z "$AGENT" ] || die "Unexpected argument: $1"
-      AGENT=$1
+      if [ -z "$AGENT" ]; then
+        AGENT=$1
+      else
+        # Only the Agent Vault tests take a second argument, the repository.
+        case "$cmd" in
+          vault-test | vault-test-push) [ -z "$REPO" ] || die "Unexpected argument: $1" ;;
+          *) die "Unexpected argument: $1" ;;
+        esac
+        REPO=$1
+      fi
       shift
       ;;
   esac
@@ -1006,6 +1025,26 @@ check_git_after_restart() {
     die "$SANDBOX restarted, but the .git block does not cover everything. Look into the lines above, then run: pnpm hermes:sandbox:git:block $AGENT$shared_args"
 }
 
+# The address of the Agent Vault proxy. See docs/Hermes Agent/Agent Vault.md.
+# The locked firewall also blocks DNS, so fall back to the address in its rules.
+vault_ip() {
+  ip=$(orb -m "$SANDBOX" -u root getent ahostsv4 docker.orb.internal </dev/null | awk 'NR==1 {print $1}')
+  if [ -z "$ip" ]; then
+    ip=$(orb -m "$SANDBOX" -u root sed -n 's/^ *ip daddr \([0-9.]*\) tcp dport 17323 accept$/\1/p' /etc/hermes-sandbox.nft </dev/null) || ip=""
+  fi
+  [ -n "$ip" ] || die "$SANDBOX cannot find docker.orb.internal, so the address of the proxy is unknown."
+  printf '%s\n' "$ip"
+}
+
+# The repository goes into commands in the sandbox, so allow only GitHub's characters.
+require_repo() {
+  case "$REPO" in
+    */*/* | /* | */ | *[!A-Za-z0-9._/-]*) die "Give the repository as owner/name, such as jhexperiment/jh-ai." ;;
+    */*) ;;
+    *) die "Add the repository as owner/name, such as jhexperiment/jh-ai." ;;
+  esac
+}
+
 # Agents connect over SSH, which starts later than the commands that orb runs.
 wait_ssh() {
   sandbox_root 'systemctl cat ssh.service' || return 0
@@ -1316,6 +1355,193 @@ EOF
     wait_machine
     remove_git_block || die "Could not remove the .git block completely. Run: pnpm hermes:sandbox:restart $AGENT$shared_args, then run this again."
     echo "Removed the .git block from $SANDBOX. The agent can change .git in mounted projects again."
+    ;;
+  vault-ip)
+    require_machine
+    wait_machine
+    vault_ip
+    ;;
+  vault-packages)
+    require_machine
+    wait_machine
+    orb -m "$SANDBOX" -u root sh -c 'apt-get update && apt-get install -y git curl' </dev/null ||
+      die "Could not install the packages in $SANDBOX. If its firewall is locked, see Install packages with apt in docs/Hermes Agent/Agent Vault.md."
+    echo "Installed git and curl in $SANDBOX"
+    ;;
+  vault-cert)
+    [ -f "$CA_FILE" ] || die "No certificate at $CA_FILE. Save it as in step 4 of docs/Hermes Agent/Agent Vault.md, or pass --ca <file>."
+    # Match the whole line, because the proxy's JSON response also contains this text.
+    tr -d '\r' <"$CA_FILE" | grep -qx -- '-----BEGIN CERTIFICATE-----' ||
+      die "$CA_FILE is not a PEM certificate. Save it as in step 4 of docs/Hermes Agent/Agent Vault.md."
+    if grep -q 'PRIVATE KEY' "$CA_FILE"; then
+      die "$CA_FILE contains a private key. Nothing was copied."
+    fi
+    require_machine
+    wait_machine
+    orb -m "$SANDBOX" -u root sh -c 'mkdir -p /etc/agent-vault && cat > /etc/agent-vault/ca.pem && chmod 644 /etc/agent-vault/ca.pem' <"$CA_FILE"
+    echo "Copied $CA_FILE to /etc/agent-vault/ca.pem in $SANDBOX"
+    ;;
+  vault-token)
+    [ -t 0 ] || die "Run this in a terminal, so you can paste the token."
+    require_machine
+    wait_machine
+    sandbox_root 'test -s /etc/agent-vault/ca.pem' ||
+      die "$SANDBOX has no proxy certificate yet. Run: pnpm hermes:sandbox:vault:cert $AGENT$shared_args"
+    proxy_ip=$(vault_ip) || exit 1
+    trap 'stty echo' EXIT
+    trap 'exit 1' HUP INT TERM
+    printf 'Session token: '
+    stty -echo
+    IFS= read -r token
+    stty echo
+    echo
+    case "$token" in
+      "" | *[[:space:]]*) die "The token is empty or contains a space. Nothing was changed." ;;
+    esac
+    printf %s "$token" | orb -m "$SANDBOX" -u root sh -c '
+      set -eu
+      token=$(cat)
+      [ -n "$token" ] || { echo "No token given" >&2; exit 1; }
+      proxy="http://x-agent-vault:$token@$1:17323"
+      ca=/etc/agent-vault/ca.pem
+      sed -i "/^# agent-vault start/,/^# agent-vault end/d" /etc/environment
+      {
+        echo "# agent-vault start"
+        for name in HTTPS_PROXY HTTP_PROXY https_proxy http_proxy; do echo "$name=$proxy"; done
+        for name in SSL_CERT_FILE GIT_SSL_CAINFO CURL_CA_BUNDLE REQUESTS_CA_BUNDLE NODE_EXTRA_CA_CERTS; do echo "$name=$ca"; done
+        echo "NO_PROXY=localhost,127.0.0.1"
+        echo "NODE_USE_ENV_PROXY=1"
+        echo "# agent-vault end"
+      } >> /etc/environment
+    ' sh "$proxy_ip"
+    echo "Saved the session token and proxy settings in $SANDBOX."
+    echo "Until the firewall is locked, $SANDBOX cannot reach the proxy. If it is not locked yet, run: pnpm hermes:sandbox:vault:lock $AGENT$shared_args"
+    ;;
+  vault-lock)
+    require_machine
+    wait_machine
+    sandbox_root 'test -s /etc/agent-vault/ca.pem && grep -q "^# agent-vault start" /etc/environment' ||
+      die "$SANDBOX has no proxy settings yet. Run hermes:sandbox:vault:cert and hermes:sandbox:vault:token first."
+    sandbox_root 'systemctl is-enabled hermes-sandbox-firewall.service' ||
+      die "$SANDBOX has no firewall yet. Run: pnpm hermes:sandbox:firewall $AGENT$shared_args"
+    check_git_before_restart
+    proxy_ip=$(vault_ip) || exit 1
+    orb -m "$SANDBOX" -u root sh -c 'cat > /etc/hermes-sandbox.nft.new && nft -c -f /etc/hermes-sandbox.nft.new && mv /etc/hermes-sandbox.nft.new /etc/hermes-sandbox.nft' <<EOF
+table inet hermes_sandbox
+delete table inet hermes_sandbox
+table inet hermes_sandbox {
+  chain output {
+    type filter hook output priority 0; policy drop;
+    oifname "lo" accept
+    ct state established,related accept
+    icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept
+    udp dport 67 accept
+    ip daddr $proxy_ip tcp dport 17323 accept
+    reject
+  }
+}
+EOF
+    orb restart "$SANDBOX"
+    wait_machine
+    check_git_after_restart
+    wait_ssh
+    sandbox_root 'nft list chain inet hermes_sandbox output | grep -q "policy drop"' ||
+      die "The locked firewall did not load in $SANDBOX."
+    sh "$ROOT/scripts/hermes-agent.sh" restart "$AGENT"
+    echo "Locked $SANDBOX. It can open connections only to the proxy at $proxy_ip."
+    echo "Next: pnpm hermes:sandbox:vault:test $AGENT <owner>/<repo>$shared_args"
+    ;;
+  vault-test)
+    require_repo
+    require_machine
+    wait_machine
+    connection_ok || die "SSH test failed for $SANDBOX_USER@$SANDBOX.orb.local."
+    ssh_sandbox 'command -v curl && command -v git' >/dev/null ||
+      die "curl or git is missing in $SANDBOX. See Install packages with apt in docs/Hermes Agent/Agent Vault.md."
+    failed=0
+    report() {
+      if [ "$1" = 0 ]; then
+        echo "OK      $2"
+      else
+        echo "FAILED  $2"
+        printf '%s\n' "$3" | sed 's/^/        /'
+        failed=1
+      fi
+    }
+    result=0
+    output=$(ssh_sandbox "curl -sS -m 20 -o /dev/null -w '%{http_code}' https://api.github.com/repos/$REPO" 2>&1) || result=1
+    [ "$output" = 200 ] || result=1
+    report "$result" "GitHub API reads $REPO" "$output"
+    result=0
+    output=$(ssh_sandbox "GIT_TERMINAL_PROMPT=0 timeout 30 git ls-remote https://github.com/$REPO.git HEAD" 2>&1) || result=1
+    report "$result" "Git reads $REPO" "$output"
+    # curl fails here on purpose, so only the headers count.
+    result=0
+    output=$(ssh_sandbox 'curl -sS -m 20 -D - -o /dev/null https://example.com' 2>&1) || true
+    printf '%s\n' "$output" | grep -qi '^x-agent-vault-decision: *blocked' || result=1
+    report "$result" "The proxy refuses example.com" "$output"
+    result=0
+    output=$(ssh_sandbox 'if timeout 5 bash -c "</dev/tcp/1.1.1.1/443" 2>/dev/null; then echo open; else echo blocked; fi' 2>&1) || result=1
+    [ "$output" = blocked ] || result=1
+    report "$result" "The firewall blocks direct access" "$output"
+    [ "$failed" = 0 ] || die "Some checks failed. See If something fails in docs/Hermes Agent/Agent Vault.md, and: pnpm infisical:proxy:logs"
+    echo "All checks passed."
+    ;;
+  vault-test-push)
+    require_repo
+    [ -t 0 ] || die "Run this in a terminal, because it asks before it pushes."
+    require_machine
+    wait_machine
+    connection_ok || die "SSH test failed for $SANDBOX_USER@$SANDBOX.orb.local."
+    echo "This pushes an empty commit to a test branch in $REPO, then tries two pushes that the rulesets should refuse."
+    echo "If the ruleset for main does not work, the empty commit ends up on main."
+    printf 'Type %s to continue: ' "$REPO"
+    read -r answer
+    [ "$answer" = "$REPO" ] || die "Nothing was pushed."
+    ssh_sandbox "REPO='$REPO'; "'
+      export GIT_TERMINAL_PROMPT=0
+      id=agent-vault-test-$(date +%s)
+      dir=$(mktemp -d) || exit 1
+      trap "rm -rf \"$dir\"" EXIT
+      git clone -q --depth 1 "https://github.com/$REPO.git" "$dir/repo" && cd "$dir/repo" || exit 1
+      git -c user.name="Hermes test" -c user.email=hermes@localhost commit -q --allow-empty -m "Test Agent Vault" || exit 1
+      if ! git push -q origin "HEAD:refs/heads/hermes/$id"; then
+        echo "FAILED  Push to hermes/$id. A read-only token cannot push."
+        exit 1
+      fi
+      echo "OK      Push to hermes/$id"
+      result=0
+      refused() {
+        if out=$(git push origin "HEAD:refs/heads/$1" 2>&1); then
+          echo "FAILED  GitHub accepted a push to $1. Fix the ruleset before agents use this repository."
+          result=1
+          return 1
+        elif printf "%s\n" "$out" | grep -qi "GH013\|rule violations"; then
+          echo "OK      The ruleset refuses a push to $1"
+        else
+          echo "FAILED  The push to $1 failed, but not clearly because of a ruleset:"
+          printf "%s\n" "$out"
+          result=1
+          return 2
+        fi
+      }
+      # Try main only if the other ruleset works.
+      refused "$id"
+      case $? in
+        0)
+          refused main
+          [ $? -ne 1 ] || echo "The empty test commit is now on main."
+          ;;
+        1)
+          git push -q origin ":refs/heads/$id" || echo "Delete the branch $id on GitHub."
+          echo "Skipped the push to main."
+          ;;
+        *) echo "Skipped the push to main." ;;
+      esac
+      git push -q origin ":refs/heads/hermes/$id" || echo "Delete the branch hermes/$id on GitHub."
+      exit "$result"
+    ' || die "The push test failed."
+    echo "All push checks passed, and the test branch was deleted."
     ;;
   *)
     die "Unknown Hermes sandbox command: ${cmd:-<empty>}"
